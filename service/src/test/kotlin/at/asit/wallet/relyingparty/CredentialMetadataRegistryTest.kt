@@ -1,6 +1,12 @@
 package at.asit.wallet.relyingparty
 
+import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment
+import at.asitplus.wallet.lib.data.ConstantIndex.CredentialRepresentation
+import at.asitplus.wallet.lib.data.ConstantIndex.CredentialRepresentation.ISO_MDOC
+import at.asitplus.wallet.lib.data.ConstantIndex.CredentialRepresentation.SD_JWT
 import at.asitplus.wallet.lib.ktor.openid.RemoteCredentialMetadataRegistry
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.nulls.shouldNotBeNull
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -35,6 +41,49 @@ class CredentialMetadataRegistryTest {
             assertEquals(entry.vct, resolved!!.metadata.vct.string) { "${entry.fileName}: vct mismatch" }
         }
     }
+
+    @Test
+    fun `only mandatory claims of the PID are requested by default`() = runTest {
+        requestedPaths("urn:eudi:pid:1", SD_JWT) shouldContainExactlyInAnyOrder listOf(
+            listOf("family_name"),
+            listOf("given_name"),
+            listOf("birthdate"),
+            listOf("nationalities"),
+            listOf("date_of_expiry"),
+            listOf("issuing_authority"),
+            listOf("issuing_country"),
+        )
+        requestedPaths("eu.europa.ec.eudi.pid.1", ISO_MDOC) shouldContainExactlyInAnyOrder listOf(
+            "family_name", "given_name", "birth_date", "nationality", "expiry_date", "issuing_authority", "issuing_country"
+        ).map { listOf("eu.europa.ec.eudi.pid.1", it) }
+    }
+
+    @Test
+    fun `only mandatory claims of other credentials are requested by default`() = runTest {
+        requestedPaths("eu.europa.ec.av.1", ISO_MDOC) shouldContainExactlyInAnyOrder listOf(
+            listOf("eu.europa.ec.av.1", "age_over_18"),
+        )
+        // Mandatory claims within mandatory objects are requested with their object
+        requestedPaths("urn:eudi:ehic:1", SD_JWT) shouldContainExactlyInAnyOrder listOf(
+            "issuing_country", "personal_administrative_number", "issuing_authority", "authentic_source",
+            "document_number", "date_of_issuance", "date_of_expiry", "starting_date", "ending_date",
+        ).map { listOf(it) }
+    }
+
+    @Test
+    fun `selected claims are requested instead of the mandatory claims`() = runTest {
+        requestedPaths("urn:eudi:pid:1", SD_JWT, listOf("given_name")) shouldContainExactlyInAnyOrder listOf(
+            listOf("given_name"),
+        )
+    }
+
+    private suspend fun requestedPaths(
+        credentialType: String,
+        representation: CredentialRepresentation,
+        attributes: List<String>? = null,
+    ) = TransactionRequestCredential(credentialType, representation.name, attributes).toRequestOptionsCredential()
+        .attributePaths.shouldNotBeNull()
+        .map { path -> path.map { (it as DCQLClaimsPathPointerSegment.NameSegment).name } }
 
     @Test
     fun `login config is generated from the cached documents`() {

@@ -1,10 +1,16 @@
 package at.asit.wallet.relyingparty
 
+import at.asitplus.openid.OpenId4VciClaimsPathPointerSegment
+import at.asitplus.openid.OpenId4VciClaimsPathPointerSegmentIndex
+import at.asitplus.openid.OpenId4VciClaimsPathPointerSegmentString
 import at.asitplus.openid.dcql.DCQLClaimsPathPointer
+import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment
 import at.asitplus.openid.dcql.DCQLQuery
 import at.asitplus.wallet.lib.RequestOptionsCredential
 import at.asitplus.wallet.lib.data.AttributeIndex
 import at.asitplus.wallet.lib.data.ConstantIndex.CredentialRepresentation
+import at.asitplus.wallet.lib.data.CredentialScheme
+import at.asitplus.wallet.lib.validation.requiredClaims
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -26,18 +32,51 @@ data class TransactionRequestCredential(
         get() = CredentialRepresentation.entries.firstOrNull { it.name == representation }
             ?: CredentialRepresentation.SD_JWT
 
-    suspend fun toRequestOptionsCredential() = RequestOptionsCredential(
-        credentialScheme = resolveCredentialType(),
-        representation = format,
-        optionalAttributePaths = null,
-        // All known credentials are selectively disclosable (per their type metadata), so request exactly what the
-        // user selected.
-        attributePaths = attributes?.ifEmpty { null }?.map { it.toClaimPath(format) }?.toSet(),
-    )
+    suspend fun toRequestOptionsCredential(): RequestOptionsCredential {
+        val scheme = resolveCredentialType()
+        return RequestOptionsCredential(
+            credentialScheme = scheme,
+            representation = format,
+            optionalAttributePaths = null,
+            // All known credentials are selectively disclosable (per their type metadata), so request exactly what the
+            // user selected, or only the mandatory claims of the credential type if nothing is selected.
+            attributePaths = attributes?.ifEmpty { null }?.map { it.toClaimPath(format) }?.toSet()
+                ?: scheme.mandatoryClaimPaths(),
+        )
+    }
 
     // EU PID (ISO) is the default credential when none is specified; its docType is the lookup identifier.
-    private suspend fun resolveCredentialType(): at.asitplus.wallet.lib.data.CredentialScheme =
-        AttributeIndex.resolveIdentifier(credentialType ?: "eu.europa.ec.eudi.pid.1", format)
+    private val identifier get() = credentialType ?: "eu.europa.ec.eudi.pid.1"
+
+    private suspend fun resolveCredentialType(): CredentialScheme =
+        AttributeIndex.resolveIdentifier(identifier, format)
+
+    /**
+     * The claims the type metadata describe as `mandatory`, e.g. `family_name`, `given_name`, `birthdate`, and
+     * `nationalities` of the PID, without those required only within an optional claim, and without those within
+     * another mandatory claim (`issuing_authority.id` within `issuing_authority`), which are requested with it.
+     * `null`, i.e. no restrictions, for a type without mandatory claims.
+     */
+    private fun CredentialScheme.mandatoryClaimPaths(): Set<DCQLClaimsPathPointer>? {
+        val paths = requiredClaims(identifier, format).claims
+            .filter { it.condition == null }
+            .map { it.path.toList() }
+        return paths
+            .filterNot { path -> paths.any { it.size < path.size && path.take(it.size) == it } }
+            .map { it.toDCQLClaimsPathPointer() }
+            .toSet()
+            .ifEmpty { null }
+    }
+
+    private fun List<OpenId4VciClaimsPathPointerSegment?>.toDCQLClaimsPathPointer() = DCQLClaimsPathPointer(
+        *map {
+            when (it) {
+                is OpenId4VciClaimsPathPointerSegmentString -> DCQLClaimsPathPointerSegment.NameSegment(it.string)
+                is OpenId4VciClaimsPathPointerSegmentIndex -> DCQLClaimsPathPointerSegment.IndexSegment(it.uint)
+                null -> DCQLClaimsPathPointerSegment.NullSegment
+            }
+        }.toTypedArray()
+    )
 
     private fun String.toClaimPath(representation: CredentialRepresentation): DCQLClaimsPathPointer =
         when (representation) {

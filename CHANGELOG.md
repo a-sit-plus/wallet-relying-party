@@ -1,5 +1,8 @@
 # Changelog
 
+Version 10.0.0 (unreleased):
+ - Request only the claims the type metadata of a credential describe as `mandatory`, if no attributes are selected for it, e.g. in `POST /utilities/buildCredentialQueries`, instead of the whole credential
+
 Version 9.0.0:
  - Update to VC-K 9.0.0
  - Use VC-K prepared HTTP responses for signed OpenID4VP request objects and response acknowledgements
