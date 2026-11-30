@@ -31,6 +31,7 @@ import at.asitplus.wallet.lib.openid.AuthenticationResponseResult
 import at.asitplus.wallet.lib.openid.CredentialPresentationRequestBuilder
 import at.asitplus.wallet.lib.openid.IsoMdocDcapiResponseBuilder
 import at.asitplus.wallet.lib.openid.OpenId4VpSuccess
+import at.asitplus.wallet.lib.openid.RelyingPartyRegistrationCertificate
 import at.asitplus.wallet.lib.HttpExchange
 import at.asitplus.wallet.lib.HttpStep
 import at.asitplus.wallet.lib.ProtocolRequest
@@ -459,7 +460,8 @@ class ProcessTest {
         val openId4VpRequest = requests.filterIsInstance<DigitalCredentialGetRequest.OpenId4VpSigned>().single()
         val verifierInfo = openId4VpRequest.data.request
             .getPayload<AuthenticationRequestParameters>().getOrThrow().verifierInfo
-        assertEquals(VerifierInfo.Data.StringData(jwt), verifierInfo?.single()?.data)
+        // The JWT is sent base64url-encoded (ETSI TS 119 472-2 V1.3.1, OIDFVP-HAIP-COMMON-REQ-RO-16)
+        assertEquals(RelyingPartyRegistrationCertificate(jwt = jwt).verifierInfo?.data, verifierInfo?.single()?.data)
         requests.filterIsInstance<DigitalCredentialGetRequest.IsoMdoc>().single().data
             .deviceRequest.docRequests.forEach {
                 assertArrayEquals(euWrprc, it.itemsRequest.value.requestInfo?.euWrprc)
@@ -486,13 +488,9 @@ class ProcessTest {
         ).profiles.single()
 
         val requests = joseCompliantSerializer.decodeFromString<CredentialRequestOptions>(
-            dcApiBody(profile.id, "?oid4vpMode=SIGNED&isoMdoc=true&encrypt=true")
+            dcApiBody(profile.id, "?oid4vpMode=NONE&isoMdoc=true&encrypt=true")
         ).digital.requests
         val isoMdocRequest = requests.filterIsInstance<DigitalCredentialGetRequest.IsoMdoc>().single().data
-        val openId4VpRequest = requests.filterIsInstance<DigitalCredentialGetRequest.OpenId4VpSigned>().single()
-        val verifierInfo = openId4VpRequest.data.request
-            .getPayload<AuthenticationRequestParameters>().getOrThrow().verifierInfo
-        assertNull(verifierInfo, "A CWT is not sent in verifier_info")
         isoMdocRequest.deviceRequest.docRequests.forEach {
             assertArrayEquals(euWrprc, it.itemsRequest.value.requestInfo?.euWrprc)
         }
@@ -506,6 +504,52 @@ class ProcessTest {
         val reader = ReaderAuthenticationVerifier().authenticate(isoMdocRequest.deviceRequest, transcript).getOrThrow()
         assertTrue(reader.unauthenticatedDocRequests.isEmpty(), "Every document request is reader authenticated")
         assertEquals(wrpac.getCertificate(), reader.chains.single().leaf)
+    }
+
+    @Test
+    fun `DC API rejects offering a protocol the selected WRPRC has no encoding for`() = runTest {
+        val wrpac = EphemeralKeyWithSelfSignedCert()
+        val euWrprc = coseCompliantSerializer.encodeToByteArray(
+            SignCose<ByteArray>(wrpac)(null, null, byteArrayOf(1, 2, 3), ByteArraySerializer()).getOrThrow()
+        )
+        Mockito.`when`(wrpCertificateStore.accessCertificates).thenReturn(
+            mapOf(0 to AccessCertificateData("Selected", wrpac, listOf(wrpac.getCertificate()!!)))
+        )
+        Mockito.`when`(wrpCertificateStore.registrationCertificates).thenReturn(
+            mapOf(0 to RegistrationCertificateData("Selected", null, euWrprc))
+        )
+        val profile = createTransaction(
+            ConstantIndex.CredentialRepresentation.ISO_MDOC,
+            selectedWrpacId = 0,
+            selectedWrprcId = 0,
+            profileName = "EUDIW2026",
+        ).profiles.single()
+
+        val response = dcApiResult(profile.id, "?oid4vpMode=SIGNED&isoMdoc=true&encrypt=true").response
+        assertEquals(400, response.status)
+        assertTrue(response.errorMessage!!.contains("JWT of the WRPRC"), response.errorMessage)
+    }
+
+    @Test
+    fun `device flow request omits a WRPRC without a JWT`() = runTest {
+        val wrpac = EphemeralKeyWithSelfSignedCert()
+        Mockito.`when`(wrpCertificateStore.accessCertificates).thenReturn(
+            mapOf(0 to AccessCertificateData("Selected", wrpac, listOf(wrpac.getCertificate()!!)))
+        )
+        Mockito.`when`(wrpCertificateStore.registrationCertificates).thenReturn(
+            mapOf(0 to RegistrationCertificateData("Selected", null, byteArrayOf(1, 2, 3)))
+        )
+        val profile = createTransaction(
+            ConstantIndex.CredentialRepresentation.SD_JWT,
+            selectedWrpacId = 0,
+            selectedWrprcId = 0,
+            profileName = "HAIPd05",
+        ).profiles.single()
+
+        val requestObject = mockMvc.get("/transaction/get/${profile.id}") {
+            accept = MediaType.ALL
+        }.andReturn().awaitAsync().response.contentAsString
+        assertNull(JwsCompact(requestObject).getPayload<AuthenticationRequestParameters>().getOrThrow().verifierInfo)
     }
 
     @Test

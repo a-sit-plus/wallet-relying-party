@@ -4,6 +4,10 @@ Version 10.0.0 (unreleased):
  - Request only the claims the type metadata of a credential describe as `mandatory`, if no attributes are selected for it, e.g. in `POST /utilities/buildCredentialQueries`, instead of the whole credential
  - Update to VC-K 10.0.0
  - Show the claims about the subject of a VC-JWT on the result page, as VC-K 10 converts the whole VC
+ - Give the WRPRC as VC-K's `RelyingPartyRegistrationCertificate`, and create DC API requests with `DcApiRequestOptions`
+ - DC API: Reject offering a protocol the selected WRPRC has no encoding for, the JWT for OpenID4VP or the CWT for ISO 18013-7 Annex C, with a 400 naming it, instead of sending that request without the WRPRC; device flows still send OpenID4VP requests without a WRPRC that has only a CWT
+ - DC API: Report what the offered protocols can not express, e.g. a DCQL query ISO 18013-7 Annex C can not express, with a 400 naming it
+ - The WRPRC JWT is sent base64url-encoded in `verifier_info` (ETSI TS 119 472-2 V1.3.1, OIDFVP-HAIP-COMMON-REQ-RO-16)
 
 Version 9.0.0:
  - Update to VC-K 9.0.0

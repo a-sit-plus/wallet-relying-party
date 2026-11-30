@@ -2,12 +2,8 @@ package at.asit.wallet.relyingparty
 
 
 import at.asit.wallet.relyingparty.ApiController.Transaction
-import at.asitplus.data.NonEmptyList
-import at.asitplus.data.NonEmptyList.Companion.toNonEmptyList
 import at.asitplus.dcapi.request.verifier.CredentialRequestOptions
-import at.asitplus.openid.OpenIdConstants
 import at.asitplus.openid.OpenIdConstants.ResponseMode
-import at.asitplus.openid.VerifierInfo
 import at.asitplus.signum.indispensable.josef.io.joseCompliantSerializer
 import at.asitplus.wallet.lib.HttpBody
 import at.asitplus.wallet.lib.PreparedHttpResponse
@@ -19,9 +15,12 @@ import at.asitplus.wallet.lib.openid.ClientIdScheme.*
 import at.asitplus.wallet.lib.openid.CreationOptions
 import at.asitplus.wallet.lib.openid.CreatedRequest
 import at.asitplus.wallet.lib.openid.DcApiCreationOptions
+import at.asitplus.wallet.lib.openid.DcApiPresentationRequest
+import at.asitplus.wallet.lib.openid.DcApiRequestOptions
 import at.asitplus.wallet.lib.openid.DcApiVerifier
 import at.asitplus.wallet.lib.openid.OpenId4VpRequestOptions
 import at.asitplus.wallet.lib.openid.OpenId4VpVerifier
+import at.asitplus.wallet.lib.openid.RelyingPartyRegistrationCertificate
 import at.asitplus.wallet.lib.openid.loadRequestObjectHttpResponse
 import at.asitplus.wallet.lib.openid.VerifierMetadataMode
 import at.asitplus.wallet.lib.validation.CredentialValidator
@@ -217,7 +216,7 @@ class VerifierProfiles(
                     transactionId = transaction.id,
                     responseUrl = context.responseUrl,
                     presentationRequest = transaction.dcqlRequest,
-                    verifierInfo = buildVerifierInfo(transaction.request.selectedWrprcId),
+                    registrationCertificate = buildRegistrationCertificate(transaction.request.selectedWrprcId),
                     urlPrefix = urlPrefix,
                     requestUrl = context.transactionGetUrl,
                 ).also { deviceRequest = it }
@@ -229,7 +228,7 @@ class VerifierProfiles(
             transactionId: String,
             responseUrl: String,
             dcqlRequest: CredentialPresentationRequest.DCQLRequest,
-            verifierInfo: NonEmptyList<VerifierInfo>?,
+            registrationCertificate: RelyingPartyRegistrationCertificate?,
         ): PreparedHttpResponse = oid4vpVerifier.let { verifier ->
             when (profile.deviceFlowConfig.responseMode) {
                 DeviceResponseMode.DirectPost -> PreparedHttpResponse(
@@ -242,7 +241,7 @@ class VerifierProfiles(
                             responseUrl = responseUrl,
                             dcqlRequest = dcqlRequest,
                             verifierMetadataMode = profile.deviceFlowConfig.verifierMetadataMode,
-                            verifierInfo = verifierInfo,
+                            registrationCertificate = registrationCertificate,
                         ),
                     ),
                 )
@@ -255,25 +254,21 @@ class VerifierProfiles(
 
         override suspend fun transactionGetDcApi(
             transactionId: String,
-            responseUrl: String,
             dcqlRequest: CredentialPresentationRequest.DCQLRequest,
             oid4vpMode: Oid4vpDcApiMode,
             isoMdoc: Boolean,
             encrypt: Boolean,
-            verifierInfo: NonEmptyList<VerifierInfo>?,
-            euWrprc: ByteArray?,
+            registrationCertificate: RelyingPartyRegistrationCertificate?,
         ): String = dcApiVerifier.let { verifier ->
             joseCompliantSerializer.encodeToString<CredentialRequestOptions>(
                 verifier.createAuthnRequest(
-                    requestOptions = OpenId4VpRequestOptions(
+                    requestOptions = DcApiRequestOptions(
+                        presentationRequest = DcApiPresentationRequest.Raw(dcqlRequest),
                         state = transactionId,
+                        expectedOrigins = listOf(element = context.dcApiOrigin),
                         // Encryption toggle governs the OpenID4VP part; ISO Annex C is HPKE-encrypted internally regardless.
                         responseMode = if (encrypt) ResponseMode.DcApiJwt else ResponseMode.DcApi,
-                        responseUrl = responseUrl,
-                        presentationRequest = dcqlRequest,
-                        expectedOrigins = listOf(element = context.dcApiOrigin),
-                        verifierInfo = verifierInfo,
-                        euWrprc = euWrprc,
+                        registrationCertificate = registrationCertificate,
                     ),
                     creationOptions = listOfNotNull(
                         when (oid4vpMode) {
@@ -283,7 +278,11 @@ class VerifierProfiles(
                         },
                         if (isoMdoc) DcApiCreationOptions.Iso180137AnnexC else null,
                     ).toTypedArray<DcApiCreationOptions>()
-                ).getOrThrow()
+                ).getOrElse {
+                    // What the offered protocols can not express, e.g. a query ISO can not express, or a WRPRC without
+                    // the encoding of an offered protocol, is checked before any request is created.
+                    if (it is IllegalArgumentException) throw ClientFacingException(it.message, it) else throw it
+                }
             )
         }
     }
@@ -293,7 +292,7 @@ class VerifierProfiles(
         responseUrl: String,
         dcqlRequest: CredentialPresentationRequest.DCQLRequest,
         verifierMetadataMode: VerifierMetadataMode = VerifierMetadataMode.OMIT_IF_OUT_OF_BAND,
-        verifierInfo: NonEmptyList<VerifierInfo>? = null,
+        registrationCertificate: RelyingPartyRegistrationCertificate? = null,
     ): String = createAuthnRequest(
         requestOptions = OpenId4VpRequestOptions(
             state = transactionId,
@@ -301,7 +300,7 @@ class VerifierProfiles(
             responseUrl = responseUrl,
             presentationRequest = dcqlRequest,
             verifierMetadataMode = verifierMetadataMode,
-            verifierInfo = verifierInfo,
+            registrationCertificate = registrationCertificate?.forOpenId4Vp(),
         ),
         creationOptions = CreationOptions.Query("av://"),
     ).getOrThrow().url.normalizeWalletUrl()
@@ -310,7 +309,7 @@ class VerifierProfiles(
         transactionId: String,
         responseUrl: String,
         presentationRequest: CredentialPresentationRequest.DCQLRequest,
-        verifierInfo: NonEmptyList<VerifierInfo>? = null,
+        registrationCertificate: RelyingPartyRegistrationCertificate? = null,
         urlPrefix: String,
         requestUrl: String,
     ): CreatedRequest = createAuthnRequest(
@@ -319,7 +318,7 @@ class VerifierProfiles(
             responseMode = ResponseMode.DirectPostJwt,
             responseUrl = responseUrl,
             presentationRequest = presentationRequest,
-            verifierInfo = verifierInfo
+            registrationCertificate = registrationCertificate?.forOpenId4Vp(),
         ),
         creationOptions = CreationOptions.SignedRequestByReference(
             walletUrl = urlPrefix,
@@ -327,32 +326,28 @@ class VerifierProfiles(
         ),
     ).getOrThrow()
 
+    /**
+     * The JWT of this WRPRC for an OpenID4VP request, sent in `verifier_info`, or none if it has only a CWT, which
+     * OpenID4VP can not carry: the request is then sent without a WRPRC, as the device flow offers OpenID4VP only.
+     */
+    private fun RelyingPartyRegistrationCertificate.forOpenId4Vp(): RelyingPartyRegistrationCertificate? =
+        jwt?.let { RelyingPartyRegistrationCertificate(jwt = it) }
+            ?: null.also { Napier.i("Selected WRPRC has no JWT, not usable for OpenID4VP") }
+
     /** Strips the `localhost` host from wallet URLs, e.g. `eu-eaap://localhost/?` becomes `eu-eaap://?`. */
     private fun String.normalizeWalletUrl(): String = replaceFirst(walletUrlLocalhost, "$1?")
 
-    /** The JWT of the selected WRPRC for OpenID4VP `verifier_info`, see [buildEuWrprc] for its CWT. */
-    fun buildVerifierInfo(
+    /**
+     * The selected WRPRC, its JWT for OpenID4VP `verifier_info` and its CWT for ISO/IEC 18013-7 Annex C `euWrprc`.
+     * VC-K rejects a request over a protocol without its encoding.
+     */
+    fun buildRegistrationCertificate(
         selectedWrprcId: Int?,
-    ): NonEmptyList<VerifierInfo>? {
+    ): RelyingPartyRegistrationCertificate? {
         val wrprc = selectedWrprc(selectedWrprcId) ?: return null
-        val jwt = wrprc.jwt
-            ?: return null.also { Napier.i("Selected WRPRC '$selectedWrprcId' has no JWT, not usable for OpenID4VP") }
-        return listOf(
-            VerifierInfo(
-                format = OpenIdConstants.VerifierInfo.REGISTRATION_CERT_FORMAT,
-                data = jwt,
-                credentialIds = null,
-            )
-        ).toNonEmptyList()
-    }
-
-    /** The CWT of the selected WRPRC for ISO mdoc `euWrprc`, i.e. a COSE_Sign1, see [buildVerifierInfo] for its JWT. */
-    fun buildEuWrprc(
-        selectedWrprcId: Int?,
-    ): ByteArray? {
-        val wrprc = selectedWrprc(selectedWrprcId) ?: return null
-        return wrprc.cwt
-            ?: null.also { Napier.i("Selected WRPRC '$selectedWrprcId' has no CWT, not usable for ISO mdoc") }
+        if (wrprc.jwt == null && wrprc.cwt == null)
+            throw ClientFacingException("Selected WRPRC '$selectedWrprcId' has neither a JWT nor a CWT")
+        return RelyingPartyRegistrationCertificate(jwt = wrprc.jwt, cwt = wrprc.cwt)
     }
 
     private fun selectedWrprc(selectedWrprcId: Int?): RegistrationCertificateData? {
@@ -429,30 +424,26 @@ class VerifierProfiles(
 
 suspend fun Transaction.transactionGet(
     responseUrl: String,
-    verifierInfo: NonEmptyList<VerifierInfo>? = null,
+    registrationCertificate: RelyingPartyRegistrationCertificate? = null,
 ): PreparedHttpResponse = profile.transactionGet(
     transactionId = id,
     responseUrl = responseUrl,
     dcqlRequest = dcqlRequest,
-    verifierInfo = verifierInfo,
+    registrationCertificate = registrationCertificate,
 )
 
 suspend fun Transaction.transactionGetDcApi(
-    responseUrl: String,
     oid4vpMode: Oid4vpDcApiMode,
     isoMdoc: Boolean,
     encrypt: Boolean,
-    verifierInfo: NonEmptyList<VerifierInfo>? = null,
-    euWrprc: ByteArray? = null,
+    registrationCertificate: RelyingPartyRegistrationCertificate? = null,
 ): String = profile.transactionGetDcApi(
     transactionId = id,
-    responseUrl = responseUrl,
     dcqlRequest = dcqlRequest,
     oid4vpMode = oid4vpMode,
     isoMdoc = isoMdoc,
     encrypt = encrypt,
-    verifierInfo = verifierInfo,
-    euWrprc = euWrprc,
+    registrationCertificate = registrationCertificate,
 )
 
 data class TransactionContext(
@@ -482,18 +473,17 @@ interface PreparedProfile {
         transactionId: String,
         responseUrl: String,
         dcqlRequest: CredentialPresentationRequest.DCQLRequest,
-        verifierInfo: NonEmptyList<VerifierInfo>? = null,
+        registrationCertificate: RelyingPartyRegistrationCertificate? = null,
     ): PreparedHttpResponse
 
+    /** The DC API request: its responses are posted by the browser, so it has no response URL (OpenID4VP 1.0, A.2). */
     suspend fun transactionGetDcApi(
         transactionId: String,
-        responseUrl: String,
         dcqlRequest: CredentialPresentationRequest.DCQLRequest,
         oid4vpMode: Oid4vpDcApiMode,
         isoMdoc: Boolean,
         encrypt: Boolean,
-        verifierInfo: NonEmptyList<VerifierInfo>? = null,
-        euWrprc: ByteArray? = null,
+        registrationCertificate: RelyingPartyRegistrationCertificate? = null,
     ): String
 }
 

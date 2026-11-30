@@ -160,7 +160,7 @@ class ApiController(
             check(transaction.profile.supportedOptions.any { it.isUrlOrQrCode }) { "Profile does not device flow" }
             val response = transaction.transactionGet(
                 responseUrl = configuration.publicContext.appendPath("${Paths.Transaction.ResultUrl}/${transaction.id}"),
-                verifierInfo = profiles.buildVerifierInfo(
+                registrationCertificate = profiles.buildRegistrationCertificate(
                     selectedWrprcId = transaction.request.selectedWrprcId,
                 ),
             ).also { Napier.i("${Paths.Transaction.GetUrl}/$id returns $it") }
@@ -193,14 +193,10 @@ class ApiController(
         return catching {
             check(transaction.profile.supportedOptions.any { it.isDcApi }) { "Profile does not support DC API flow" }
             val body = transaction.transactionGetDcApi(
-                responseUrl = configuration.publicContext.appendPath("${Paths.Transaction.ResultUrl}/${transaction.id}"),
                 oid4vpMode = oid4vpMode,
                 isoMdoc = isoMdoc,
                 encrypt = encrypt,
-                verifierInfo = profiles.buildVerifierInfo(
-                    selectedWrprcId = transaction.request.selectedWrprcId,
-                ),
-                euWrprc = profiles.buildEuWrprc(
+                registrationCertificate = profiles.buildRegistrationCertificate(
                     selectedWrprcId = transaction.request.selectedWrprcId,
                 ),
             ).also { Napier.i("${Paths.Transaction.GetUrl}/$id returns $it") }
