@@ -23,7 +23,7 @@
             "success-alert-comp": "./js/templates/success-alert-comp.js",
             "login-options-comp": "./js/templates/login-options-comp.js",
             "request-details-comp": "./js/templates/request-details-comp.js",
-            "request-details-comp-rich": "./js/templates/request-details-comp-rich.js",
+            "request-preview-comp": "./js/templates/request-preview-comp.js",
             "accordion-comp": "./js/templates/accordion-comp.js",
             "main-config": "./js/login-config.js"
           }
@@ -40,6 +40,7 @@
         import LoginOptionsComp from 'login-options-comp'
         import RequestDetailsComp from 'request-details-comp'
         import AccordionComp from 'accordion-comp'
+        import RequestPreviewComp from 'request-preview-comp'
         import config from "main-config"
 
         createApp({
@@ -57,7 +58,8 @@
                 ErrorAlertComp,
                 SuccessAlertComp,
                 LoginOptionsComp,
-                RequestDetailsComp
+                RequestDetailsComp,
+                RequestPreviewComp,
             }
         }).mount('#app');
     </script>
@@ -95,11 +97,16 @@
                 @update-sets="updateSets"
                 @add-credential="addCredential"
                 @remove-credential="removeCredential"
-                @update-dcql-query="updateDcqlQuery"
                 @generate-qr-code="generateQrCode"
             ></request-details-comp>
         </div>
     </div>
+
+    <accordion-comp title="Request Preview">
+        <request-preview-comp :request="reqSelection"
+                              @update-dcql-query="updateDcqlQuery"
+                              @reset-dcql-query="resetDcqlQuery"></request-preview-comp>
+    </accordion-comp>
 
     <error-alert-comp :error="error"></error-alert-comp>
 

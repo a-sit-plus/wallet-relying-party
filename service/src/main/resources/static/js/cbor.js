@@ -1,5 +1,6 @@
 // Minimal CBOR decoder (RFC 8949) for displaying COSE structures, e.g. the payload of a WRPRC CWT.
-// Tags are dropped, maps with non-string keys are decoded with stringified keys.
+// Tags are dropped, but encoded CBOR data items (tag 24) are decoded, maps with non-string keys are decoded with
+// stringified keys.
 
 export function decodeCbor(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -44,7 +45,11 @@ export function decodeCbor(bytes) {
                 }
                 return map
             }
-            case 6: readLength(info); return readItem()
+            case 6: {
+                const tag = readLength(info)
+                const item = readItem()
+                return tag === 24 && item instanceof Uint8Array ? decodeCbor(item) : item
+            }
             case 7:
                 if (info === 20) return false
                 if (info === 21) return true

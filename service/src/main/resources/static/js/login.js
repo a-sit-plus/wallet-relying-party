@@ -421,6 +421,13 @@ const createBasicSetup = function (config, options = {}) {
         compareRequestChanged()
     }
 
+    // Requests the form again instead of the edited DCQL query, building its queries anew
+    async function resetDcqlQuery() {
+        console.log('resetDcqlQuery')
+        requestedCredentialsChanged.value.oldRequestedCredentialsJSON = null
+        await handleRequestChanged()
+    }
+
     function validate() {
         const errors = [];
 
@@ -812,6 +819,7 @@ const createBasicSetup = function (config, options = {}) {
         addCredential,
         removeCredential,
         updateDcqlQuery,
+        resetDcqlQuery,
         updateAttribute,
         updateExtraClaims,
         updateSets,
