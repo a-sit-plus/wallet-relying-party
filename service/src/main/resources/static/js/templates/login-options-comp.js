@@ -13,6 +13,8 @@ export default {
         'error',
         'dcapiSelection',
         'isoMdocRequest',
+        // why ISO 18013-7 Annex C can not be offered, e.g. a credential that is not an mdoc
+        'isoMdocUnavailableReason',
         'profileNames',
         'flow'
     ],
@@ -208,6 +210,10 @@ export default {
                                :checked="dcapiSelection.isoMdoc === true"
                                @change="$emit('update:dcapiSelection', { ...dcapiSelection, isoMdoc: $event.target.checked })">
                         <label class="form-check-label" :for="'dcapi-iso-' + profile.name">ISO 18013-7 Annex C</label>
+                    </div>
+                    <div v-if="(!flow || flow === 'annex-c') && !isoMdocRequest && isoMdocUnavailableReason"
+                         class="form-text text-start mb-2">
+                        ISO 18013-7 Annex C is not available: {{ isoMdocUnavailableReason }}
                     </div>
                     <div v-if="!flow" class="form-check text-start">
                         <input class="form-check-input" type="checkbox" :id="'dcapi-encrypt-' + profile.name"
