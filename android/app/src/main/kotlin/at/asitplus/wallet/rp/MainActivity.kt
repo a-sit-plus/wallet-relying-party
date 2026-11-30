@@ -130,10 +130,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createDirectAuthentication(): DirectAuthentication {
+        // Each claim is a claims path pointer, for an mdoc [namespace, dataElementIdentifier] (OpenID4VP 1.0, B.2.4)
         val credential = JSONObject()
-            .put("credentialType", "eu.europa.ec.eudi.pid.1")
+            .put("credentialType", PID_DOCTYPE)
             .put("representation", "ISO_MDOC")
-            .put("attributes", JSONArray(PID_ATTRIBUTES))
+            .put("attributes", JSONArray(PID_ATTRIBUTES.map { JSONArray(listOf(PID_NAMESPACE, it)) }))
         val queries = JSONObject(
             request(
                 "$SERVICE_URL/utilities/buildCredentialQueries",
@@ -314,6 +315,8 @@ class MainActivity : ComponentActivity() {
         const val SERVICE_URL = "https://wallet-rp.a-sit.plus"
         const val CALLBACK_SCHEME = "wallet-rp"
         const val STATE_KEY = "authentication-state"
+        const val PID_DOCTYPE = "eu.europa.ec.eudi.pid.1"
+        const val PID_NAMESPACE = "eu.europa.ec.eudi.pid.1"
         val PID_ATTRIBUTES = listOf(
             "family_name",
             "given_name",

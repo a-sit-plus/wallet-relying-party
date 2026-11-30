@@ -9,6 +9,7 @@ Version 10.0.0 (unreleased):
  - DC API: Report what the offered protocols can not express, e.g. a DCQL query ISO 18013-7 Annex C can not express, with a 400 naming it
  - The WRPRC JWT is sent base64url-encoded in `verifier_info` (ETSI TS 119 472-2 V1.3.1, OIDFVP-HAIP-COMMON-REQ-RO-16)
  - BREAKING: Name claims by their claims path pointers (OpenID4VP 1.0, 7.1) instead of names joined with dots, and request them as VC-K `RequestedCredential`s: the `attributes` of `POST /utilities/buildCredentialQueries` are arrays, e.g. `["address", "street_address"]`, `["nationalities", null]`, and for an ISO mdoc `[namespace, dataElementIdentifier]`, e.g. `["eu.europa.ec.eudi.pid.1", "family_name"]`; a string is rejected. Claim names containing dots, array elements, and data elements of other name spaces than the docType's can now be requested. The login config lists each claim with its `path` and the `parent` it is nested in, instead of a dotted `value`
+ - Android app: Request the claims of the PID by their claims path pointers
 
 Version 9.0.0:
  - Update to VC-K 9.0.0
