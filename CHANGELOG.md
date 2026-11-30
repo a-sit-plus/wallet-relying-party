@@ -12,6 +12,7 @@ Version 10.0.0 (unreleased):
  - Android app: Request the claims of the PID by their claims path pointers
  - BREAKING: Request typed presentations, `PresentationRequestDto`, in `POST /utilities/buildCredentialQueries` and in the new `presentation` of `POST /transaction/create`, instead of a list of credentials: credentials of a DCQL `format` with an `id`, their claims as all of `required` and `ifAvailable`, or as `alternatives`, `multiple`, `intentToRetain` of mdocs, and `sets` of alternative combinations of credentials with ISO `purposeHints`. A transaction still accepts a raw `dcqlQuery` instead. Over ISO 18013-7 Annex C, a typed request is sent as VC-K builds its `DeviceRequest`, with use cases and alternative data elements, instead of as converted from its DCQL query. `POST /utilities/buildCredentialQueries` also returns this `deviceRequest`, or why ISO can not express the request
  - UI: Request the form as typed presentation, each credential with an ID derived from its type, e.g. `pid`, and offer ISO 18013-7 Annex C if the service could build its `DeviceRequest`, telling why not otherwise, instead of if every credential is an mdoc
+ - Android app: Create the transaction with the typed presentation of the PID, without building its DCQL query first
 
 Version 9.0.0:
  - Update to VC-K 9.0.0

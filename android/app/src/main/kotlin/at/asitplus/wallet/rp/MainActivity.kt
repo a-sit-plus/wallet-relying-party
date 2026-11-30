@@ -130,24 +130,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createDirectAuthentication(): DirectAuthentication {
-        // Each claim is a claims path pointer, for an mdoc [namespace, dataElementIdentifier] (OpenID4VP 1.0, B.2.4)
+        // The PID as mdoc with the data elements of PID_ATTRIBUTES, each as [namespace, dataElementIdentifier]
         val credential = JSONObject()
-            .put("credentialType", PID_DOCTYPE)
-            .put("representation", "ISO_MDOC")
-            .put("attributes", JSONArray(PID_ATTRIBUTES.map { JSONArray(listOf(PID_NAMESPACE, it)) }))
-        val queries = JSONObject(
-            request(
-                "$SERVICE_URL/utilities/buildCredentialQueries",
-                method = "POST",
-                body = JSONArray().put(credential).toString(),
+            .put("format", "mso_mdoc")
+            .put("id", "pid")
+            .put("docType", PID_DOCTYPE)
+            .put(
+                "claims",
+                JSONObject()
+                    .put("type", "all")
+                    .put("required", JSONArray(PID_ATTRIBUTES.map { JSONArray(listOf(PID_NAMESPACE, it)) })),
             )
-        )
         val transaction = JSONObject(
             request(
                 "$SERVICE_URL/transaction/create",
                 method = "POST",
                 body = JSONObject()
-                    .put("dcqlQuery", queries.getJSONObject("dcqlQuery"))
+                    .put("presentation", JSONObject().put("credentials", JSONArray().put(credential)))
                     .put("dcApiOrigin", androidAppOrigin())
                     .toString(),
             )
