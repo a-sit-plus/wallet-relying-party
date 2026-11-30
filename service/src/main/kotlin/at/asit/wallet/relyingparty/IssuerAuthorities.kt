@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component
 data class IssuerAuthority(
     /** The subject key identifier of the certificate, hex-encoded, which requests name it by. */
     val id: String,
-    /** The subject of the certificate, e.g. `CN=PID Issuer CA, O=Example, C=AT`. */
+    /** The country, organization and common name of the subject, e.g. `C=AT, O=Example, CN=PID Issuer CA`. */
     val subject: String,
     /** The credential types it certifies issuers of, by the identifiers of [CredentialCatalog]. */
     val credentialTypes: List<String>,
@@ -87,18 +87,19 @@ class IssuerAuthorities(
     }
 }
 
-/** The subject of this certificate as `CN=…, O=…, C=…`, naming other attributes by their OID. */
+/** The country (C), organization (O) and common name (CN) of the subject of this certificate, as `C=…, O=…, CN=…`. */
 private val X509Certificate.subject: String
-    get() = tbsCertificate.subjectName.flatMap { it.attrsAndValues }.joinToString { attribute ->
+    get() = tbsCertificate.subjectName.flatMap { it.attrsAndValues }.mapNotNull { attribute ->
         val name = when (attribute) {
-            is AttributeTypeAndValue.CommonName -> "CN"
-            is AttributeTypeAndValue.Organization -> "O"
-            is AttributeTypeAndValue.OrganizationalUnit -> "OU"
             is AttributeTypeAndValue.Country -> "C"
-            else -> attribute.oid.toString()
+            is AttributeTypeAndValue.Organization -> "O"
+            is AttributeTypeAndValue.CommonName -> "CN"
+            else -> return@mapNotNull null
         }
         val value = (attribute.value as? Asn1Primitive)
             ?.let { runCatching { Asn1String.decodeFromTlv(it).value }.getOrNull() }
             ?: attribute.value.toString()
-        "$name=$value"
-    }
+        name to value
+    }.sortedBy { (name, _) -> SUBJECT_ORDER.indexOf(name) }.joinToString { (name, value) -> "$name=$value" }
+
+private val SUBJECT_ORDER = listOf("C", "O", "CN")

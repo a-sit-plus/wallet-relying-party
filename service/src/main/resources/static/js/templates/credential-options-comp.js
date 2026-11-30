@@ -1,11 +1,25 @@
 import {formatPath, pathKey} from '../claim-paths.js'
 import {credentialIds, requestedCredentials} from '../credential-ids.js'
 
+// The certificate authorities of trusted issuers, loaded once for every credential of the page
+let issuerAuthorities = null
+
+function loadIssuerAuthorities() {
+    issuerAuthorities ??= fetch('api/trust/issuer-authorities', {cache: 'no-store'})
+        .then(response => response.ok ? response.json() : [])
+        .catch(error => {
+            console.warn('Failed to load the issuer authorities', error)
+            return []
+        })
+    return issuerAuthorities
+}
+
 // What DCQL and ISO allow as ID of a Credential Query: "alphanumeric, underscore (_), or hyphen (-) characters"
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/
 
 // Further options of a requested credential, hidden behind a button: the ID of its Credential Query, whether several
-// credentials may be presented, and for an mdoc the requested data elements the verifier intends to retain
+// credentials may be presented, for an mdoc the requested data elements the verifier intends to retain, and the
+// certificate authorities whose issuers the verifier accepts
 export default {
     props: {
         credential: {},
@@ -13,7 +27,10 @@ export default {
     },
     emits: ['updateCredentialOptions'],
     data() {
-        return {open: false}
+        return {open: false, authorities: []}
+    },
+    async mounted() {
+        this.authorities = await loadIssuerAuthorities()
     },
     computed: {
         isMdoc() {
@@ -41,13 +58,27 @@ export default {
         retained() {
             return this.credential.intentToRetain || []
         },
+        // The authorities that certify issuers of the credential's type, by its identifier (vct or docType)
+        typeAuthorities() {
+            return this.authorities.filter(authority => authority.credentialTypes.includes(this.credential.schemeType?.value))
+        },
+        trusted() {
+            return this.credential.trustedAuthorities || []
+        },
         hasOptions() {
-            return !!this.credential.id || this.credential.multiple || this.retained.length > 0
+            return !!this.credential.id || this.credential.multiple || this.retained.length > 0 || this.trusted.length > 0
         },
     },
     methods: {
         update(changes) {
             this.$emit('updateCredentialOptions', this.credential, changes)
+        },
+        toggleTrusted(authority, checked) {
+            this.update({
+                trustedAuthorities: checked
+                    ? [...this.trusted, authority.id]
+                    : this.trusted.filter(it => it !== authority.id),
+            })
         },
         toggleRetained(attr, checked) {
             const key = pathKey(attr.path)
@@ -78,6 +109,27 @@ export default {
         <label class="form-check-label small" :for="credential.uid + '-multiple'">
             Accept several credentials of this type (DCQL <code>multiple</code>, ISO <code>uniqueDocSetRequired</code>)
         </label>
+    </div>
+    <div class="mb-2">
+        <div class="small mb-1">Accepted issuers</div>
+        <div v-if="typeAuthorities.length === 0" class="form-text mt-0">
+            No certificate authority of trusted issuers of this type is known: credentials of any issuer are accepted.
+        </div>
+        <template v-else>
+            <div v-for="authority in typeAuthorities" :key="authority.id" class="form-check">
+                <input class="form-check-input" type="checkbox" :id="credential.uid + '-authority-' + authority.id"
+                       :checked="trusted.includes(authority.id)"
+                       @change="toggleTrusted(authority, $event.target.checked)">
+                <label class="form-check-label small" :for="credential.uid + '-authority-' + authority.id">
+                    {{ authority.subject }}
+                    <span class="text-primary font-monospace text-break" title="Subject key identifier, requested as AKI">{{ authority.id }}</span>
+                </label>
+            </div>
+            <div class="form-text mt-0">
+                Only credentials whose issuer a checked authority certified are presented (DCQL
+                <code>trusted_authorities</code>, ISO <code>issuerIdentifiers</code>). None checked: any issuer.
+            </div>
+        </template>
     </div>
     <div v-if="isMdoc">
         <div class="small mb-1">Data elements the verifier intends to retain</div>

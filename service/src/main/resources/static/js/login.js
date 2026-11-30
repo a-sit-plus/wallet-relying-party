@@ -129,6 +129,7 @@ const createBasicSetup = function (config, options = {}) {
                     [typeMember]: credential.schemeType.value,
                     ...(claims ? {claims} : {}),
                     ...(credential.multiple ? {multiple: true} : {}),
+                    ...(credential.trustedAuthorities?.length ? {trustedAuthorities: credential.trustedAuthorities} : {}),
                     ...(retained.length ? {intentToRetain: retained} : {}),
                 }
             }),
@@ -311,6 +312,7 @@ const createBasicSetup = function (config, options = {}) {
         credential.attributes = schemeType.attributes.map(attr => ({...attr}))
         credential.extraClaims = null
         credential.intentToRetain = []
+        credential.trustedAuthorities = []
         credential.validRepresentations = schemeType.validRepresentations
         credential.sd = schemeType.sd
         // pre-select the first valid representation if none is selected or the current one is not supported
@@ -356,8 +358,8 @@ const createBasicSetup = function (config, options = {}) {
         handleRequestChanged()
     }
 
-    // The ID of a credential's query (null to derive it), whether several credentials may be presented, and for an
-    // mdoc the keys of the data elements to retain
+    // The ID of a credential's query (null to derive it), whether several credentials may be presented, for an mdoc
+    // the keys of the data elements to retain, and the IDs of the authorities whose issuers are accepted
     async function updateCredentialOptions(credential, changes) {
         console.log('updateCredentialOptions', changes)
         Object.assign(credential, changes)

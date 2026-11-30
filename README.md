@@ -33,7 +33,7 @@ Digital Credentials API.
 - **OpenID4VP relying party flows** using VC-K's verifier APIs.
 - **Cross-device and same-device wallet handover** with QR codes and wallet deep links.
 - **Digital Credentials API support** for OpenID4VP and ISO mDoc requests.
-- **DCQL request generation** from selected credential attributes.
+- **DCQL and ISO request generation** from typed requests: credentials with required, optional, or alternative claims, credential sets with ISO purposes, and accepted issuers.
 - **Signed authorization requests** using X.509 based client identifier schemes.
 - **Response validation** for OpenID4VP, SD-JWT VC, and ISO mDoc presentations, with a **validation report** listing every check of the response, its presentations, credentials and status lists on the result page.
 - **Trust from the EU Lists of Trusted Entities (LoTE)**: issuers and status list signers are trusted per credential type through the lists of the configured stages, next to the A-SIT root.
@@ -67,7 +67,7 @@ The main integration points are:
 - [`CredentialValidation.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/CredentialValidation.kt) configures the `CredentialValidator`: one trust scope per credential type from the Lists of Trusted Entities, fetched by [`TrustListService.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/TrustListService.kt), and status lists fetched by [`StatusListTokenFetcher.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/StatusListTokenFetcher.kt).
 - [`ValidationReportView.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/ValidationReportView.kt) turns VC-K's validation report into the view of the result page.
 - [`WrpCertificateStore.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/WrpCertificateStore.kt) loads the configured access and registration certificates.
-- [`TransactionRequest.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/TransactionRequest.kt) maps UI selections to VC-K credential request options.
+- [`PresentationRequestDto.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/PresentationRequestDto.kt) maps the typed requests of the UI to VC-K's `RequestedPresentation`, and [`TransactionRequest.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/TransactionRequest.kt) requests it, or a raw DCQL query, in a transaction.
 - [`LoginConfigController.kt`](service/src/main/kotlin/at/asit/wallet/relyingparty/LoginConfigController.kt) serves the UI's credential/attribute picker (`/js/login-config.js`), generated from the type-metadata documents instead of a hand-maintained static file.
 
 ## Supported Presentation Profiles
@@ -130,13 +130,14 @@ Important endpoints:
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /transaction/create` | Creates transactions for all supported profiles and returns QR codes, wallet URLs, and DC API URLs. |
+| `POST /transaction/create` | Creates transactions for all supported profiles and returns QR codes, wallet URLs, and DC API URLs. Takes a typed `presentation` (see `POST /utilities/buildCredentialQueries`) or a raw `dcqlQuery`. |
 | `GET /transaction/get/{id}` | Returns the signed or unsigned authorization request for device handover flows. |
 | `GET /transaction/get/dcapi/{id}` | Returns Digital Credentials API request options. Query parameters: `oid4vpMode` (`SIGNED`, `UNSIGNED`, or `NONE`; default `SIGNED`) selects the OpenID4VP request, `isoMdoc` (default `false`) adds an ISO 18013-7 Annex C request, `encrypt` (default `true`) requests an encrypted OpenID4VP response. At least one request type is required. |
 | `POST /transaction/result/{id}` | Receives wallet responses and validates them with VC-K. |
-| `POST /utilities/buildCredentialQueries` | Builds a DCQL query from credential selections. |
+| `POST /utilities/buildCredentialQueries` | Builds the requests of a typed presentation: requested credentials of a DCQL `format`, each with an `id`, its claims as claims path pointers (all of them, `ifAvailable`, or `alternatives`), `multiple`, `trustedAuthorities`, and for mdocs `intentToRetain`, and `sets` of alternative combinations of credentials with ISO `purposeHints`. Returns the DCQL query and the ISO `DeviceRequest` (hex-encoded CBOR), or why either can not be built. |
 | `GET /api/items` | Returns validated presentation results stored by the demo. |
 | `GET /api/single/{id}` | Returns one validated presentation result, with its validation report. |
+| `GET /api/trust/issuer-authorities` | Lists the certificate authorities among the issuance anchors this service trusts per credential type (Lists of Trusted Entities and A-SIT root), each with its subject key identifier as `id`, the `subject` as its country, organization, and common name, and the `credentialTypes` it certifies issuers of. A typed presentation names them in `trustedAuthorities` to accept only credentials of issuers they certified (DCQL `trusted_authorities` of type `aki`, ISO `issuerIdentifiers`). |
 | `GET /api/wrp/certs/access` | Lists the configured access certificates (WRPAC) to select from. |
 | `GET /api/wrp/certs/registrations` | Lists the configured registration certificates (WRPRC) to select from. |
 | `GET /api/wrp/availability` | Tells whether access and registration certificates are configured. |
