@@ -42,6 +42,7 @@ class ApiController(
     private val configuration: AppConfigurationProperties,
     private val transactionStore: TransactionStore,
     private val profiles: VerifierProfiles,
+    private val issuerAuthorities: IssuerAuthorities,
 ) {
     private val statisticLogger = LoggerFactory.getLogger("statistic")
     private val transactionMutex = Mutex()
@@ -71,12 +72,17 @@ class ApiController(
             .body(it)
     } ?: ResponseEntity.noContent().build()
 
+    /** The certificate authorities a request may name to accept only the issuers they certify. */
+    @GetMapping(Paths.Api.IssuerAuthoritiesUrl)
+    @ResponseBody
+    suspend fun apiIssuerAuthorities(): List<IssuerAuthority> = issuerAuthorities.list()
+
     @PostMapping(Paths.Utilities.BuildCredentialQueriesUrl)
     @ResponseBody
     suspend fun buildCredentialQueries(
         @RequestBody request: PresentationRequestDto,
     ): ResponseEntity<TransactionRequestQueries> {
-        val presentation = catching { request.toRequestedPresentation() }
+        val presentation = catching { request.toRequestedPresentation(issuerAuthorities) }
         val dcqlQuery = catching {
             CredentialPresentationRequestBuilder(presentation.getOrThrow()).toDCQLRequest().dcqlQuery
         }
@@ -110,7 +116,7 @@ class ApiController(
         if (selectedProfiles.isEmpty()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown verifier profile")
         }
-        val source = catching { request.toRequestSource() }.getOrElse {
+        val source = catching { request.toRequestSource(issuerAuthorities) }.getOrElse {
             Napier.w("${Paths.Transaction.CreateUrl} got an invalid request", it)
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, it.message, it)
         }

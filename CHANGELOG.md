@@ -17,6 +17,7 @@ Version 10.0.0 (unreleased):
  - UI: Request sets of credentials, each required or optional, with options of credentials to present together, and a purpose of the set for ISO 18013-7 Annex C
  - UI: Preview the DCQL query and the decoded ISO DeviceRequest of the custom request, or why a protocol can not express it, and request an edited DCQL query as is
  - UI: Set the ID of a requested credential, accept several credentials of its type (`multiple`), and the data elements of an mdoc the verifier intends to retain, under "Advanced" of each credential
+ - Request credentials only of issuers certified by trusted certificate authorities, as `trustedAuthorities` of a typed credential: the IDs of the authorities `GET /api/trust/issuer-authorities` lists, those of the issuance anchors this service trusts per credential type, requested by their subject key identifiers as DCQL `trusted_authorities` of type `aki` and ISO `issuerIdentifiers`
 
 Version 9.0.0:
  - Update to VC-K 9.0.0

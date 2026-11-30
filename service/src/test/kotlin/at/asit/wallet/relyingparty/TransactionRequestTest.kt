@@ -1,6 +1,17 @@
 package at.asit.wallet.relyingparty
 
 import at.asitplus.data.NonEmptyList.Companion.nonEmptyListOf
+import at.asitplus.iso.ElementReference
+import at.asitplus.signum.indispensable.asn1.Asn1EncapsulatingOctetString
+import at.asitplus.signum.indispensable.asn1.KnownOIDs
+import at.asitplus.signum.indispensable.asn1.encoding.Asn1
+import at.asitplus.signum.indispensable.asn1.subjectKeyIdentifier
+import at.asitplus.signum.indispensable.io.Base64UrlStrict
+import at.asitplus.signum.indispensable.pki.X509CertificateExtension
+import at.asitplus.wallet.lib.agent.EphemeralKeyWithSelfSignedCert
+import io.kotest.matchers.string.shouldContain
+import io.matthewnelson.encoding.core.Encoder.Companion.encodeToString
+import kotlin.random.Random
 import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment.IndexSegment
 import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment.NameSegment
 import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment.NullSegment
@@ -119,6 +130,46 @@ class TransactionRequestTest {
                "claims": {"type": "all", "required": $required}}"""
         ).toRequestedCredential()
     ).toDCQLRequest().dcqlQuery.credentials.first().claims.shouldNotBeNull().map { it.path.toList() }
+
+    @Test
+    fun `trusted authorities are requested by their subject key identifiers over DCQL and ISO`() = runTest {
+        val keyIdentifier = Random.nextBytes(20)
+        val authority = EphemeralKeyWithSelfSignedCert(
+            extensions = listOf(
+                X509CertificateExtension(
+                    oid = KnownOIDs.subjectKeyIdentifier,
+                    value = Asn1EncapsulatingOctetString(listOf(Asn1.OctetString(keyIdentifier))),
+                )
+            )
+        ).getCertificate().shouldNotBeNull()
+        val presentation = PresentationRequestDto(
+            listOf(
+                CredentialDto.Mdoc(
+                    id = "pid",
+                    docType = "eu.europa.ec.eudi.pid.1",
+                    claims = MdocClaimsDto.All(listOf(ElementReference("eu.europa.ec.eudi.pid.1", "family_name"))),
+                    trustedAuthorities = listOf("authority"),
+                )
+            )
+        ).toRequestedPresentation { ids ->
+            ids shouldContainExactly listOf("authority")
+            setOf(authority)
+        }
+
+        val dcqlQuery = CredentialPresentationRequestBuilder(presentation).toDCQLRequest().dcqlQuery
+        Json.encodeToString(dcqlQuery) shouldContain keyIdentifier.encodeToString(Base64UrlStrict)
+        presentation.toDeviceRequest().docRequests.single().itemsRequest.value.requestInfo
+            .shouldNotBeNull().issuerIdentifiers.shouldNotBeNull().single() shouldBe keyIdentifier
+    }
+
+    @Test
+    fun `unknown trusted authorities are rejected`() = runTest {
+        shouldThrow<IllegalArgumentException> {
+            PresentationRequestDto(
+                listOf(CredentialDto.SdJwt(id = "pid", vct = "urn:eudi:pid:1", trustedAuthorities = listOf("unknown")))
+            ).toRequestedPresentation()
+        }
+    }
 
     @Test
     fun deserializationWorks() {
