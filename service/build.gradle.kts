@@ -21,6 +21,8 @@ kotlin {
     sourceSets {
         all {
             languageSettings.optIn("kotlin.time.ExperimentalTime")
+            // Encoding CBOR with coseCompliantSerializer, which the kotlinx.serialization of VC-K 10 marks experimental
+            languageSettings.optIn("kotlinx.serialization.ExperimentalSerializationApi")
         }
     }
 }

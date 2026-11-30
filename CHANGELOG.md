@@ -2,6 +2,8 @@
 
 Version 10.0.0 (unreleased):
  - Request only the claims the type metadata of a credential describe as `mandatory`, if no attributes are selected for it, e.g. in `POST /utilities/buildCredentialQueries`, instead of the whole credential
+ - Update to VC-K 10.0.0
+ - Show the claims about the subject of a VC-JWT on the result page, as VC-K 10 converts the whole VC
 
 Version 9.0.0:
  - Update to VC-K 9.0.0
