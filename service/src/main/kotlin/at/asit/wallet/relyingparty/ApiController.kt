@@ -3,7 +3,7 @@ package at.asit.wallet.relyingparty
 import at.asitplus.catching
 import at.asitplus.dcapi.DigitalCredentialInterface
 import at.asitplus.signum.indispensable.josef.io.joseCompliantSerializer
-import at.asitplus.wallet.lib.data.CredentialPresentationRequest
+import at.asitplus.signum.indispensable.cosef.io.coseCompliantSerializer
 import at.asitplus.wallet.lib.openid.CredentialPresentationRequestBuilder
 import at.asitplus.wallet.lib.openid.directPostHttpResponse
 import io.github.aakira.napier.Napier
@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.encodeToByteArray
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.http.HttpHeaders
@@ -52,7 +53,7 @@ class ApiController(
         val profile: PreparedProfile,
         val dcApiOrigin: String,
         val request: TransactionRequest,
-        val dcqlRequest: CredentialPresentationRequest.DCQLRequest,
+        val source: RequestSource,
     )
 
     @GetMapping(Paths.Api.ItemsUrl)
@@ -73,16 +74,21 @@ class ApiController(
     @PostMapping(Paths.Utilities.BuildCredentialQueriesUrl)
     @ResponseBody
     suspend fun buildCredentialQueries(
-        @RequestBody credentials: List<TransactionRequestCredential>,
+        @RequestBody request: PresentationRequestDto,
     ): ResponseEntity<TransactionRequestQueries> {
+        val presentation = catching { request.toRequestedPresentation() }
         val dcqlQuery = catching {
-            CredentialPresentationRequestBuilder(credentials.map { it.toRequestedCredential() })
-                .toDCQLRequest().dcqlQuery
+            CredentialPresentationRequestBuilder(presentation.getOrThrow()).toDCQLRequest().dcqlQuery
+        }
+        val deviceRequest = catching {
+            coseCompliantSerializer.encodeToByteArray(presentation.getOrThrow().toDeviceRequest()).toHexString()
         }
         return ResponseEntity.ok(
             TransactionRequestQueries(
                 dcqlQuery = dcqlQuery.getOrNull(),
                 dcqlQueryError = dcqlQuery.exceptionOrNull()?.message,
+                deviceRequest = deviceRequest.getOrNull(),
+                deviceRequestError = deviceRequest.exceptionOrNull()?.message,
             )
         )
     }
@@ -104,6 +110,10 @@ class ApiController(
         if (selectedProfiles.isEmpty()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown verifier profile")
         }
+        val source = catching { request.toRequestSource() }.getOrElse {
+            Napier.w("${Paths.Transaction.CreateUrl} got an invalid request", it)
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, it.message, it)
+        }
         val profiles = selectedProfiles.mapNotNull {
             val transactionId = Uuid.random().toString()
             val transactionContext = buildTransactionContext(transactionId, it.supportedOptions, dcApiOrigin)
@@ -113,7 +123,7 @@ class ApiController(
                 profile = preparedProfile,
                 dcApiOrigin = dcApiOrigin,
                 request = request,
-                dcqlRequest = CredentialPresentationRequest.DCQLRequest(request.dcqlQuery),
+                source = source,
             )
             catching {
                 val qrCodeUrl = preparedProfile.buildWalletUrl(transaction, transactionContext)

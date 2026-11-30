@@ -1,11 +1,13 @@
 // EUDI.Wallet Launchpad 2026 Testing Playbook, section 2 (Remote presentation).
 // A case describes the request and the result to inspect; wallet issuance and LoTE setup
 // are preconditions performed outside this relying-party service.
-const pidSd = {schemeType: 'urn:eudi:pid:1', representation: 'SD_JWT'}
-const pidMdoc = {schemeType: 'eu.europa.ec.eudi.pid.1', representation: 'ISO_MDOC'}
-const mdl = {schemeType: 'org.iso.18013.5.1.mDL', representation: 'ISO_MDOC'}
-const photoId = {schemeType: 'org.iso.23220.photoid.1', representation: 'ISO_MDOC', label: 'Photo ID'}
-const mvc = {schemeType: 'org.iso.7367.1.mVRC', representation: 'ISO_MDOC', label: 'mVC'}
+// Each credential has a stable ID, the ID of its DCQL Credential Query, by which the result page names its
+// OpenID4VP presentation, instead of one derived from its type.
+const pidSd = {id: 'pid_sd', schemeType: 'urn:eudi:pid:1', representation: 'SD_JWT'}
+const pidMdoc = {id: 'pid', schemeType: 'eu.europa.ec.eudi.pid.1', representation: 'ISO_MDOC'}
+const mdl = {id: 'mdl', schemeType: 'org.iso.18013.5.1.mDL', representation: 'ISO_MDOC'}
+const photoId = {id: 'photo_id', schemeType: 'org.iso.23220.photoid.1', representation: 'ISO_MDOC', label: 'Photo ID'}
+const mvc = {id: 'mvc', schemeType: 'org.iso.7367.1.mVRC', representation: 'ISO_MDOC', label: 'mVC'}
 
 const flow = {
     redirect: {label: 'OpenID4VP redirect (eu-eaap://)', profileName: 'EUDIW2026', selection: null},

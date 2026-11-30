@@ -1,5 +1,6 @@
 package at.asit.wallet.relyingparty
 
+import at.asitplus.iso.ElementReference
 import at.asitplus.openid.dcql.DCQLClaimsPathPointer
 import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment
 import at.asitplus.wallet.lib.ClaimSelection
@@ -94,9 +95,24 @@ class CredentialMetadataRegistryTest {
         representation: CredentialRepresentation,
         attributes: List<DCQLClaimsPathPointer>? = null,
     ): List<List<String>> {
-        val requested = TransactionRequestCredential(credentialType, representation.name, attributes)
-            .toRequestedCredential()
-        return when (requested) {
+        val credential = when (representation) {
+            ISO_MDOC -> CredentialDto.Mdoc(
+                id = "mdoc",
+                docType = credentialType,
+                claims = attributes?.let { paths ->
+                    MdocClaimsDto.All(
+                        paths.map { path -> path.toMdocClaimReference().let { ElementReference(it.namespace, it.claimName) } }
+                    )
+                },
+            )
+
+            else -> CredentialDto.SdJwt(
+                id = "sd_jwt",
+                vct = credentialType,
+                claims = attributes?.let { JsonClaimsDto.All(it) },
+            )
+        }
+        return when (val requested = credential.toRequestedCredential()) {
             is RequestedCredential.Mdoc -> (requested.claims as ClaimSelection.All).required
                 .map { listOf(it.namespace, it.claimName) }
 

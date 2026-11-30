@@ -17,6 +17,33 @@ const URLs = {
 // identifies a requested credential in the form (keys, radio groups), as scheme labels are not unique
 let nextCredentialUid = 0
 
+// The DCQL format of each presentation type (OpenID4VP 1.0, B), and the member naming its credential type
+const FORMATS = {
+    SD_JWT: {format: 'dc+sd-jwt', typeMember: 'vct'},
+    ISO_MDOC: {format: 'mso_mdoc', typeMember: 'docType'},
+    PLAIN_JWT: {format: 'jwt_vc_json', typeMember: 'type'},
+}
+
+// An ID of a DCQL Credential Query (OpenID4VP 1.0, 6.1) for a credential type: its last name that is not a version,
+// e.g. "pid" for urn:eudi:pid:1 and eu.europa.ec.eudi.pid.1, or "mDL" for org.iso.18013.5.1.mDL
+function credentialIdBase(identifier) {
+    const names = String(identifier || '').split(/[:.]/).filter(name => name && !/^\d+$/.test(name))
+    return (names.pop() || 'credential').replace(/[^A-Za-z0-9_-]/g, '_')
+}
+
+// The ID of each credential: the one it has (e.g. of a test case), or one derived from its type, unique in the request
+function credentialIds(credentials) {
+    const used = new Set(credentials.map(credential => credential.id).filter(Boolean))
+    return credentials.map(credential => {
+        if (credential.id) return credential.id
+        const base = credentialIdBase(credential.schemeType?.value)
+        let id = base
+        for (let n = 2; used.has(id); n++) id = `${base}_${n}`
+        used.add(id)
+        return id
+    })
+}
+
 function normalizeCertificateItems(items) {
     if (!Array.isArray(items)) return []
     return items.filter(item => item && typeof item === "object")
@@ -30,6 +57,11 @@ const createBasicSetup = function (config, options = {}) {
         credentials: [],
         dcqlQuery: null,
         dcqlQueryError: null,
+        // the ISO DeviceRequest of the typed request, or why ISO can not express it
+        deviceRequest: null,
+        deviceRequestError: null,
+        // whether the DCQL query has been edited, and is requested as is instead of the typed request
+        rawDcql: false,
         selectedWrpacId: null,
         selectedWrprcId: null,
     })
@@ -50,11 +82,17 @@ const createBasicSetup = function (config, options = {}) {
         oldRequestJSON: null,
         changed: false,
     })
-    // ISO 18013-7 Annex C only works when the whole request is mdoc (the DCQL can't otherwise be converted).
+    // ISO 18013-7 Annex C can be offered for a typed request ISO can express, as the service built its DeviceRequest,
+    // and for an edited DCQL query of mdocs, which the service converts, if ISO can express it.
     const isMdocRequest = computed(() => {
+        if (!reqSelection.value.rawDcql) return reqSelection.value.deviceRequest != null
         const credentials = reqSelection.value.credentials || []
         return credentials.length > 0 && credentials.every(c => c?.representation?.value === 'ISO_MDOC')
     })
+    // Why ISO 18013-7 Annex C is not offered, if the service says so
+    const isMdocRequestUnavailableReason = computed(() =>
+        reqSelection.value.rawDcql ? null : reqSelection.value.deviceRequestError
+    )
     const requestedCredentialsChanged = ref({
         oldRequestedCredentialsJSON: null,
         changed: false,
@@ -67,19 +105,29 @@ const createBasicSetup = function (config, options = {}) {
 
     // --- FUNCTIONS -----------------------------------------------
 
-    function createRequestBuilderJSON() {
-        // build request payload
-        // from form inputs, take values and only selected attributes
-        const credentials = reqSelection.value.credentials.map(credential => {
-            return {
-                credentialType: credential.schemeType.value,
-                representation: credential.representation.value,
-                // claims path pointers, e.g. ["address", "street_address"] or [namespace, dataElementIdentifier]
-                attributes: credential.attributes.filter(x => x.isSelected).map(x => x.path),
-            }
-        })
+    // The typed request of the form (PresentationRequestDto): every credential of a chosen type and presentation type,
+    // with its selected claims as claims path pointers, e.g. ["address", "street_address"] or [namespace, element],
+    // or, without any, the mandatory claims of its type, which the service adds. Every credential is required.
+    function createPresentationRequest() {
+        const credentials = reqSelection.value.credentials
+            .filter(credential => credential.schemeType?.value && FORMATS[credential.representation?.value])
+        const ids = credentialIds(credentials)
+        return {
+            credentials: credentials.map((credential, index) => {
+                const {format, typeMember} = FORMATS[credential.representation.value]
+                const selected = credential.attributes.filter(x => x.isSelected).map(x => x.path)
+                return {
+                    format,
+                    id: ids[index],
+                    [typeMember]: credential.schemeType.value,
+                    ...(selected.length ? {claims: {type: 'all', required: selected}} : {}),
+                }
+            }),
+        }
+    }
 
-        return JSON.stringify(credentials)
+    function createRequestBuilderJSON() {
+        return JSON.stringify(createPresentationRequest())
     }
 
     async function buildCredentialQueries(requestBuilderJson) {
@@ -98,8 +146,10 @@ const createBasicSetup = function (config, options = {}) {
         let queries = await response.json();
 
         return {
-            dcqlQuery: JSON.stringify(queries["dcqlQuery"], null, 4),
+            dcqlQuery: queries["dcqlQuery"] == null ? null : JSON.stringify(queries["dcqlQuery"], null, 4),
             dcqlQueryError: queries["dcqlQueryError"],
+            deviceRequest: queries["deviceRequest"],
+            deviceRequestError: queries["deviceRequestError"],
         }
     }
 
@@ -220,6 +270,8 @@ const createBasicSetup = function (config, options = {}) {
 
             credentials.push({
                 uid: nextCredentialUid++,
+                // a stable ID of the credential, e.g. of a test case, or none to derive it from its type
+                id: credential.id,
                 schemeType: schemeType,
                 representation: representation,
                 // sd/validRepresentations come from the resolved scheme (as in updateSchemeType), not the
@@ -234,6 +286,7 @@ const createBasicSetup = function (config, options = {}) {
             credentials: credentials,
             profileLabel: profile.label,
             profileName: profile.name,
+            rawDcql: false,
             selectedWrpacId: reqSelection.value.selectedWrpacId ?? null,
             selectedWrprcId: reqSelection.value.selectedWrprcId ?? null,
         }
@@ -302,6 +355,7 @@ const createBasicSetup = function (config, options = {}) {
     async function updateDcqlQuery(dcqlQuery) {
         console.log('updateDcqlQuery', dcqlQuery)
         reqSelection.value.dcqlQuery = dcqlQuery
+        reqSelection.value.rawDcql = true
         compareRequestChanged()
     }
 
@@ -336,7 +390,7 @@ const createBasicSetup = function (config, options = {}) {
         return errors
     }
 
-    // The service requires a DCQL query on /transaction/create, so check it separately
+    // A typed request is valid if the service built its DCQL query, and an edited one must be JSON, so check it
     // after the queries have been refreshed rather than in validate().
     function validateDcqlQuery() {
         const errors = []
@@ -359,14 +413,13 @@ const createBasicSetup = function (config, options = {}) {
         return errors
     }
 
+    // The typed request of the form, or the DCQL query as edited
     function createRequestJSON() {
-        var dcqlQuery = reqSelection.value.dcqlQuery === "" ? null : reqSelection.value.dcqlQuery
-
-        if(dcqlQuery != null) {
-            dcqlQuery = JSON.parse(dcqlQuery)
-        }
+        const dcqlQuery = reqSelection.value.dcqlQuery === "" ? null : reqSelection.value.dcqlQuery
         const request = {
-            dcqlQuery: dcqlQuery,
+            ...(reqSelection.value.rawDcql
+                ? {dcqlQuery: dcqlQuery == null ? null : JSON.parse(dcqlQuery)}
+                : {presentation: createPresentationRequest()}),
             selectedWrpacId: reqSelection.value.selectedWrpacId,
             selectedWrprcId: reqSelection.value.selectedWrprcId,
             ...(options.transactionFields || {}),
@@ -599,6 +652,10 @@ const createBasicSetup = function (config, options = {}) {
 
             reqSelection.value.dcqlQuery = newQueries["dcqlQuery"]
             reqSelection.value.dcqlQueryError = newQueries["dcqlQueryError"]
+            reqSelection.value.deviceRequest = newQueries["deviceRequest"]
+            reqSelection.value.deviceRequestError = newQueries["deviceRequestError"]
+            // the form changed, so its typed request replaces an edited DCQL query
+            reqSelection.value.rawDcql = false
         })()
 
         try {
@@ -678,6 +735,7 @@ const createBasicSetup = function (config, options = {}) {
         wrprcPreviews,
         reqSelection,
         isMdocRequest,
+        isMdocRequestUnavailableReason,
         selections,
         reqResult,
         activeProfileName,

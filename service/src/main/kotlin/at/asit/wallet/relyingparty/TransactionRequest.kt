@@ -1,85 +1,51 @@
 package at.asit.wallet.relyingparty
 
-import at.asitplus.openid.dcql.DCQLClaimsPathPointer
 import at.asitplus.openid.dcql.DCQLQuery
-import at.asitplus.wallet.lib.ClaimSelection
-import at.asitplus.wallet.lib.RequestedCredential
-import at.asitplus.wallet.lib.data.AttributeIndex
-import at.asitplus.wallet.lib.data.ConstantIndex.CredentialRepresentation
-import at.asitplus.wallet.lib.data.CredentialScheme
-import at.asitplus.wallet.lib.data.JsonClaimReference
-import at.asitplus.wallet.lib.validation.requiredClaims
+import at.asitplus.wallet.lib.RequestedPresentation
+import at.asitplus.wallet.lib.data.CredentialPresentationRequest.DCQLRequest
+import at.asitplus.wallet.lib.openid.CredentialPresentationRequestBuilder
+import at.asitplus.wallet.lib.openid.DcApiPresentationRequest
 import kotlinx.serialization.Serializable
 
+/**
+ * Creates a transaction for the typed request [presentation], or for the raw [dcqlQuery], of which exactly one is set.
+ */
 @Serializable
 data class TransactionRequest(
-    val dcqlQuery: DCQLQuery,
+    val presentation: PresentationRequestDto? = null,
+    val dcqlQuery: DCQLQuery? = null,
     val dcApiOrigin: String? = null,
     val selectedWrpacId: Int? = null,
     val selectedWrprcId: Int? = null,
     val profileName: String? = null,
-)
-
-@Serializable
-data class TransactionRequestCredential(
-    val credentialType: String? = null,
-    val representation: String? = null,
-    /**
-     * The claims to request, as claims path pointers (OpenID4VP 1.0, 7.1): of an SD-JWT VC from the root of its
-     * payload, e.g. `["address", "street_address"]`, of a VC-JWT from the root of the VC, e.g.
-     * `["credentialSubject", "given_name"]`, and of an ISO mdoc as `[namespace, dataElementIdentifier]`.
-     * Without any, the mandatory claims of the credential type are requested.
-     */
-    val attributes: List<DCQLClaimsPathPointer>? = null,
 ) {
-    val format
-        get() = CredentialRepresentation.entries.firstOrNull { it.name == representation }
-            ?: CredentialRepresentation.SD_JWT
-
-    /**
-     * The credential to request with every claim of [attributes], or, without any, the mandatory claims of the
-     * credential type: all known credentials are selectively disclosable (per their type metadata).
-     */
-    suspend fun toRequestedCredential(): RequestedCredential {
-        val scheme = resolveCredentialType()
-        val paths = attributes?.ifEmpty { null }?.toSet() ?: scheme.mandatoryClaimPaths()
-        return when (format) {
-            CredentialRepresentation.ISO_MDOC -> RequestedCredential.Mdoc(
-                docType = requireNotNull(scheme.isoDocType) { "$identifier has no ISO docType" },
-                claims = ClaimSelection.All(paths.mapTo(linkedSetOf()) { it.toMdocClaimReference() }),
-            )
-
-            CredentialRepresentation.SD_JWT -> RequestedCredential.SdJwt(
-                vct = requireNotNull(scheme.sdJwtType) { "$identifier has no SD-JWT VC type" },
-                claims = ClaimSelection.All(paths.mapTo(linkedSetOf()) { JsonClaimReference(it) }),
-            )
-
-            CredentialRepresentation.PLAIN_JWT -> RequestedCredential.VcJwt(
-                type = requireNotNull(scheme.vcType) { "$identifier has no VC type" },
-                claims = ClaimSelection.All(paths.mapTo(linkedSetOf()) { JsonClaimReference(it) }),
-            )
+    /** What the transaction requests, failing unless exactly one of [presentation] and [dcqlQuery] is set. */
+    suspend fun toRequestSource(): RequestSource {
+        require((presentation == null) != (dcqlQuery == null)) {
+            "Request either a presentation or a DCQL query"
         }
+        return presentation?.let { RequestSource.Typed(it.toRequestedPresentation()) }
+            ?: RequestSource.RawDcql(DCQLRequest(checkNotNull(dcqlQuery)))
+    }
+}
+
+/** What a transaction requests, from which each exchange protocol gets its request. */
+sealed interface RequestSource {
+    /** The DCQL query, for OpenID4VP. */
+    val dcqlRequest: DCQLRequest
+
+    /** The request over the DC API, built for each offered exchange protocol, see [DcApiPresentationRequest]. */
+    val dcApiPresentationRequest: DcApiPresentationRequest
+
+    /** A typed request: its DCQL query for OpenID4VP, and its own ISO `DeviceRequest`, with use cases, for Annex C. */
+    class Typed(val presentation: RequestedPresentation) : RequestSource {
+        override val dcqlRequest = CredentialPresentationRequestBuilder(presentation).toDCQLRequest()
+        override val dcApiPresentationRequest = DcApiPresentationRequest.Typed(presentation)
     }
 
-    // EU PID (ISO) is the default credential when none is specified; its docType is the lookup identifier.
-    private val identifier get() = credentialType ?: "eu.europa.ec.eudi.pid.1"
-
-    private suspend fun resolveCredentialType(): CredentialScheme =
-        AttributeIndex.resolveIdentifier(identifier, format)
-
-    /**
-     * The claims the type metadata describe as `mandatory`, e.g. `family_name`, `given_name`, `birthdate`, and
-     * `nationalities` of the PID, without those required only within an optional claim, and without those within
-     * another mandatory claim (`issuing_authority.id` within `issuing_authority`), which are requested with it.
-     * None, i.e. no selectively disclosable claims, for a type without mandatory claims.
-     */
-    private fun CredentialScheme.mandatoryClaimPaths(): Set<DCQLClaimsPathPointer> {
-        val paths = requiredClaims(identifier, format).claims
-            .filter { it.condition == null }
-            .map { it.path.toList() }
-        return paths
-            .filterNot { path -> paths.any { it.size < path.size && path.take(it.size) == it } }
-            .mapTo(linkedSetOf()) { it.toDCQLClaimsPathPointer() }
+    /** A raw DCQL query, converted by VC-K for Annex C, where it can be expressed. */
+    class RawDcql(override val dcqlRequest: DCQLRequest) : RequestSource {
+        override val dcApiPresentationRequest = DcApiPresentationRequest.Raw(dcqlRequest)
     }
 }
 

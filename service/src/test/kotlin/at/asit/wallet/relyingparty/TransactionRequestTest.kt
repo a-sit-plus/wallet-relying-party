@@ -75,15 +75,18 @@ class TransactionRequestTest {
 
     @Test
     fun `mdoc data elements are requested in their name space`() = runTest {
-        val credential = Json.decodeFromString<TransactionRequestCredential>(
+        val mdoc = Json.decodeFromString<CredentialDto>(
             """{
-              "credentialType": "org.iso.18013.5.1.mDL",
-              "representation": "ISO_MDOC",
-              "attributes": [["org.iso.18013.5.1", "family_name"], ["org.iso.18013.5.1.aamva", "DHS_compliance"]]
+              "format": "mso_mdoc",
+              "id": "mdl",
+              "docType": "org.iso.18013.5.1.mDL",
+              "claims": {
+                "type": "all",
+                "required": [["org.iso.18013.5.1", "family_name"], ["org.iso.18013.5.1.aamva", "DHS_compliance"]]
+              }
             }"""
-        )
+        ).toRequestedCredential() as RequestedCredential.Mdoc
 
-        val mdoc = credential.toRequestedCredential() as RequestedCredential.Mdoc
         (mdoc.claims as ClaimSelection.All).required shouldContainExactly setOf(
             MdocClaimReference("org.iso.18013.5.1", "family_name"),
             MdocClaimReference("org.iso.18013.5.1.aamva", "DHS_compliance"),
@@ -91,26 +94,29 @@ class TransactionRequestTest {
     }
 
     @Test
-    fun `an mdoc data element without its name space is rejected`() = runTest {
-        val credential = Json.decodeFromString<TransactionRequestCredential>(
-            """{"credentialType": "org.iso.18013.5.1.mDL", "representation": "ISO_MDOC", "attributes": [["family_name"]]}"""
-        )
-
-        shouldThrow<IllegalArgumentException> { credential.toRequestedCredential() }
+    fun `an mdoc data element without its name space is rejected`() {
+        shouldThrow<IllegalArgumentException> {
+            Json.decodeFromString<CredentialDto>(
+                """{"format": "mso_mdoc", "id": "mdl", "docType": "org.iso.18013.5.1.mDL",
+                   "claims": {"type": "all", "required": [["family_name"]]}}"""
+            )
+        }
     }
 
     @Test
     fun `claims as dotted strings are rejected`() {
         shouldThrow<SerializationException> {
-            Json.decodeFromString<TransactionRequestCredential>(
-                """{"credentialType": "urn:eudi:pid:1", "representation": "SD_JWT", "attributes": ["address.street_address"]}"""
+            Json.decodeFromString<CredentialDto>(
+                """{"format": "dc+sd-jwt", "id": "pid", "vct": "urn:eudi:pid:1",
+                   "claims": {"type": "all", "required": ["address.street_address"]}}"""
             )
         }
     }
 
-    private suspend fun sdJwtQueryPaths(attributes: String) = CredentialPresentationRequestBuilder(
-        Json.decodeFromString<TransactionRequestCredential>(
-            """{"credentialType": "urn:eudi:pid:1", "representation": "SD_JWT", "attributes": $attributes}"""
+    private suspend fun sdJwtQueryPaths(required: String) = CredentialPresentationRequestBuilder(
+        Json.decodeFromString<CredentialDto>(
+            """{"format": "dc+sd-jwt", "id": "pid", "vct": "urn:eudi:pid:1",
+               "claims": {"type": "all", "required": $required}}"""
         ).toRequestedCredential()
     ).toDCQLRequest().dcqlQuery.credentials.first().claims.shouldNotBeNull().map { it.path.toList() }
 
@@ -227,16 +233,34 @@ class TransactionRequestTest {
           ]
         }
         }"""
-        val request = Json.decodeFromString<TransactionRequest>(tmp)
-        request.dcqlQuery.credentials shouldHaveSize 2
-        request.dcqlQuery.credentialSets.shouldNotBeNull() shouldHaveSize 1
-        request.dcqlQuery.credentialSets.shouldNotBeNull().first().options shouldHaveSize 2
-        request.dcqlQuery.credentialSets.shouldNotBeNull().first().options.forEach {
+        val dcqlQuery = Json.decodeFromString<TransactionRequest>(tmp).dcqlQuery.shouldNotBeNull()
+        dcqlQuery.credentials shouldHaveSize 2
+        dcqlQuery.credentialSets.shouldNotBeNull() shouldHaveSize 1
+        dcqlQuery.credentialSets.shouldNotBeNull().first().options shouldHaveSize 2
+        dcqlQuery.credentialSets.shouldNotBeNull().first().options.forEach {
             it shouldHaveSize 1
         }
+    }
 
-        shouldThrow<SerializationException> {
-            Json.decodeFromString<TransactionRequest>("{}")
+    @Test
+    fun `a transaction requests either a presentation or a DCQL query`() = runTest {
+        shouldThrow<IllegalArgumentException> {
+            Json.decodeFromString<TransactionRequest>("{}").toRequestSource()
+        }
+        shouldThrow<IllegalArgumentException> {
+            TransactionRequest(
+                presentation = PresentationRequestDto(listOf(CredentialDto.SdJwt(id = "pid", vct = "urn:eudi:pid:1"))),
+                dcqlQuery = DCQLQuery(
+                    credentials = DCQLCredentialQueryList(
+                        DCQLJwtVcCredentialQuery(
+                            id = DCQLCredentialQueryIdentifier("vc"),
+                            meta = DCQLJwtVcCredentialMetadataAndValidityConstraints(
+                                typeValues = nonEmptyListOf(listOfNotNull(ConstantIndex.AtomicAttribute2023.vcType))
+                            ),
+                        )
+                    )
+                ),
+            ).toRequestSource()
         }
     }
 }
