@@ -31,6 +31,22 @@ function credentialIdBase(identifier) {
     return (names.pop() || 'credential').replace(/[^A-Za-z0-9_-]/g, '_')
 }
 
+// The claims of a credential (JsonClaimsDto or MdocClaimsDto): the checked ones are required, with the optional
+// claims if the credential contains them all, or with the first option of alternative claims it satisfies. Without any,
+// the service requests the mandatory claims of its type.
+function claimsOf(credential) {
+    const paths = keys => keys
+        .map(key => credential.attributes.find(attr => pathKey(attr.path) === key)?.path)
+        .filter(Boolean)
+    const required = credential.attributes.filter(attr => attr.isSelected).map(attr => attr.path)
+    const extraClaims = credential.extraClaims
+    if (extraClaims?.type === 'alternatives') {
+        return {type: 'alternatives', common: required, options: extraClaims.options.map(paths)}
+    }
+    const ifAvailable = extraClaims?.type === 'optional' ? paths(extraClaims.claims) : []
+    return required.length || ifAvailable.length ? {type: 'all', required, ifAvailable} : undefined
+}
+
 // The ID of each credential: the one it has (e.g. of a test case), or one derived from its type, unique in the request
 function credentialIds(credentials) {
     const used = new Set(credentials.map(credential => credential.id).filter(Boolean))
@@ -106,8 +122,8 @@ const createBasicSetup = function (config, options = {}) {
     // --- FUNCTIONS -----------------------------------------------
 
     // The typed request of the form (PresentationRequestDto): every credential of a chosen type and presentation type,
-    // with its selected claims as claims path pointers, e.g. ["address", "street_address"] or [namespace, element],
-    // or, without any, the mandatory claims of its type, which the service adds. Every credential is required.
+    // with its claims as claims path pointers, e.g. ["address", "street_address"] or [namespace, element], see
+    // claimsOf. Every credential is required.
     function createPresentationRequest() {
         const credentials = reqSelection.value.credentials
             .filter(credential => credential.schemeType?.value && FORMATS[credential.representation?.value])
@@ -115,12 +131,12 @@ const createBasicSetup = function (config, options = {}) {
         return {
             credentials: credentials.map((credential, index) => {
                 const {format, typeMember} = FORMATS[credential.representation.value]
-                const selected = credential.attributes.filter(x => x.isSelected).map(x => x.path)
+                const claims = claimsOf(credential)
                 return {
                     format,
                     id: ids[index],
                     [typeMember]: credential.schemeType.value,
-                    ...(selected.length ? {claims: {type: 'all', required: selected}} : {}),
+                    ...(claims ? {claims} : {}),
                 }
             }),
         }
@@ -299,6 +315,7 @@ const createBasicSetup = function (config, options = {}) {
         console.log('updateSchemeType', schemeType)
         credential.schemeType = schemeType
         credential.attributes = schemeType.attributes.map(attr => ({...attr}))
+        credential.extraClaims = null
         credential.validRepresentations = schemeType.validRepresentations
         credential.sd = schemeType.sd
         // pre-select the first valid representation if none is selected or the current one is not supported
@@ -330,6 +347,25 @@ const createBasicSetup = function (config, options = {}) {
     async function updateAttribute(attribute) {
         console.log('updateAttribute', attribute)
         attribute.isSelected = !attribute.isSelected
+        if (attribute.isSelected) {
+            // a checked claim is required, so it is no longer optional or part of an alternative
+            const key = pathKey(attribute.path)
+            for (const credential of reqSelection.value.credentials) {
+                if (!credential.attributes.includes(attribute) || !credential.extraClaims) continue
+                const extraClaims = credential.extraClaims
+                credential.extraClaims = extraClaims.type === 'optional'
+                    ? {...extraClaims, claims: extraClaims.claims.filter(it => it !== key)}
+                    : {...extraClaims, options: extraClaims.options.map(option => option.filter(it => it !== key))}
+            }
+        }
+        handleRequestChanged()
+    }
+
+    // Optional claims ({type: 'optional', claims}) or alternative ones ({type: 'alternatives', options}) of a
+    // credential, each claim by the key of its path, or none
+    async function updateExtraClaims(credential, extraClaims) {
+        console.log('updateExtraClaims', extraClaims)
+        credential.extraClaims = extraClaims
         handleRequestChanged()
     }
 
@@ -751,6 +787,7 @@ const createBasicSetup = function (config, options = {}) {
         removeCredential,
         updateDcqlQuery,
         updateAttribute,
+        updateExtraClaims,
         generateQrCode,
         startPeriodicUpdate,
         resetRequestChanged,

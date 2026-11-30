@@ -23,6 +23,7 @@ export default {
         'updateSelectedWrpac',
         'updateSelectedWrprc',
         'updateAttribute',
+        'updateExtraClaims',
         'addCredential',
         'removeCredential',
         'generateQrCode'
@@ -282,7 +283,8 @@ export default {
             <legend class="col-form-label col-sm-4 pt-0 fw-bold">Attributes</legend>
             <div class="col-sm-8">
                 <attribute-select-comp :credential="credential"
-                                       @update-attribute="$emit('updateAttribute', $event)">
+                                       @update-attribute="$emit('updateAttribute', $event)"
+                                       @update-extra-claims="(credential, extraClaims) => $emit('updateExtraClaims', credential, extraClaims)">
                 </attribute-select-comp>
             </div>
         </fieldset>

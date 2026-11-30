@@ -1,11 +1,53 @@
 import {formatPath, pathKey} from '../claim-paths.js'
 
+// Claims picked from a list, each by the key of its path: shown as removable badges, with a select to add another
+const ClaimPicker = {
+    props: {
+        claims: {default: () => []},
+        // the claims that may be added, as {key, label, depth, shownPath}
+        addable: {default: () => []},
+        // label and full path of each claim by its key
+        names: {default: () => new Map()},
+        placeholder: {default: 'Add a claim…'},
+    },
+    emits: ['update'],
+    methods: {
+        add(event) {
+            const key = event.target.value
+            event.target.value = ''
+            if (key) this.$emit('update', [...this.claims, key])
+        },
+        remove(key) {
+            this.$emit('update', this.claims.filter(it => it !== key))
+        },
+    },
+    template: `
+<span v-for="claim in claims" :key="claim" class="badge text-bg-light border me-1 mb-1"
+      :title="names.get(claim)?.title || claim">
+    {{ names.get(claim)?.label || claim }}
+    <button type="button" class="btn-close ms-1" style="font-size: .5rem" aria-label="Remove"
+            @click="remove(claim)"></button>
+</span>
+<select class="form-select form-select-sm mt-1" @change="add($event)">
+    <option value="">{{ placeholder }}</option>
+    <option v-for="row in addable" :key="row.key" :value="row.key">
+        {{ '\u00a0'.repeat(row.depth * 2) }}{{ row.label }} ({{ row.shownPath }})
+    </option>
+</select>
+`
+}
+
 export default {
     props: {
         credential: {}
     },
+    components: {
+        'claim-picker': ClaimPicker,
+    },
     emits: [
-        'updateAttribute'
+        'updateAttribute',
+        // optional claims ({type: 'optional', claims}) or alternative ones ({type: 'alternatives', options}), or none
+        'updateExtraClaims',
     ],
     computed: {
         // ISO mdoc elements are always individually disclosable; SD-JWT claims only when the scheme marks them
@@ -39,7 +81,36 @@ export default {
             }
             roots.forEach(item => visit(item, 0))
             return rows
-        }
+        },
+        extraClaims() {
+            return this.credential.extraClaims || null
+        },
+        // Label and full path of each claim by its key, for the claim pickers
+        names() {
+            return new Map(this.rows.map(row => [pathKey(row.item.path), {label: row.item.label, title: this.fullPath(row.item)}]))
+        },
+        // For an mdoc, how ISO 18013-7 Annex C requests the alternative claims, as VC-K converts them (ItemsRequest
+        // .ofCombinations): claims all options share are requested directly, and each other claim of the first option
+        // with the other options as its alternatives. If an option has no other claims, e.g. it is empty, or every
+        // other option contains it, ISO can not express it, and only the shared claims are requested.
+        isoAlternatives() {
+            if (!this.isMdoc || this.extraClaims?.type !== 'alternatives') return null
+            const options = this.extraClaims.options
+            const shared = options.reduce((first, second) => first.filter(key => second.includes(key)))
+            const rests = options.map(option => option.filter(key => !shared.includes(key)))
+            // options without differences, e.g. a single one, are requested exactly, without alternatives
+            if (rests.every(rest => rest.length === 0)) return null
+            const unexpressible = rests
+                .map((rest, index) => rest.length === 0 ? index + 1 : null)
+                .filter(Boolean)
+            return {shared, unexpressible}
+        },
+        // The claims that are not checked, which may be optional or alternatives, as the checked ones are required
+        uncheckedRows() {
+            return this.rows
+                .filter(row => !row.item.isSelected)
+                .map(row => ({key: pathKey(row.item.path), label: row.item.label, depth: row.depth, shownPath: this.shownPath(row.item)}))
+        },
     },
     methods: {
         key(item) {
@@ -55,7 +126,31 @@ export default {
         },
         indent(depth) {
             return {marginLeft: `${depth * 1.5}rem`}
-        }
+        },
+        addable(claims) {
+            return this.uncheckedRows.filter(row => !claims.includes(row.key))
+        },
+        updateExtraClaims(extraClaims) {
+            this.$emit('updateExtraClaims', this.credential, extraClaims)
+        },
+        updateOption(index, claims) {
+            const options = this.extraClaims.options.map((option, i) => i === index ? claims : option)
+            this.updateExtraClaims({type: 'alternatives', options})
+        },
+        addOption() {
+            this.updateExtraClaims({type: 'alternatives', options: [...this.extraClaims.options, []]})
+        },
+        removeOption(index) {
+            const options = this.extraClaims.options.filter((_, i) => i !== index)
+            this.updateExtraClaims(options.length ? {type: 'alternatives', options} : null)
+        },
+        // Moves an option up or down in the order of preference
+        moveOption(index, offset) {
+            const options = [...this.extraClaims.options]
+            const [option] = options.splice(index, 1)
+            options.splice(index + offset, 0, option)
+            this.updateExtraClaims({type: 'alternatives', options})
+        },
     },
     template: `
 <p v-if="credential.attributes.length == 0">Please select a Credential Type.</p>
@@ -73,6 +168,76 @@ export default {
         <label class="form-check-label">
             {{ row.item.label }} <span class="text-primary font-monospace">{{ shownPath(row.item) }}</span>
         </label>
+    </div>
+
+    <div v-if="!extraClaims" class="mt-2">
+        <button type="button" class="btn btn-sm btn-light me-1" @click="updateExtraClaims({type: 'optional', claims: []})"
+                title="Request further claims only if the credential contains them">
+            <i class="bi-plus"></i>Optional claims
+        </button>
+        <button type="button" class="btn btn-sm btn-light" @click="updateExtraClaims({type: 'alternatives', options: [[], []]})"
+                title="Request one of several combinations of further claims">
+            <i class="bi-plus"></i>Alternative claims
+        </button>
+    </div>
+
+    <div v-else-if="extraClaims.type === 'optional'" class="border rounded p-2 mt-2">
+        <div class="d-flex justify-content-between align-items-center">
+            <span class="fw-semibold small">Optional claims</span>
+            <button type="button" class="btn btn-sm btn-light" title="Remove the optional claims"
+                    @click="updateExtraClaims(null)"><i class="bi-trash3"></i></button>
+        </div>
+        <p class="form-text mt-0 mb-1">
+            Presented with the checked claims only if the credential contains all of them.
+        </p>
+        <div v-if="isMdoc" class="alert alert-warning small py-1 px-2 mb-1" role="note">
+            ISO 18013-7 Annex C can not request optional claims, as ISO has no optional data elements:
+            over ISO, only the checked claims are requested, without these.
+        </div>
+        <claim-picker :claims="extraClaims.claims" :addable="addable(extraClaims.claims)" :names="names"
+                      @update="claims => updateExtraClaims({type: 'optional', claims})"></claim-picker>
+    </div>
+
+    <div v-else class="border rounded p-2 mt-2">
+        <div class="d-flex justify-content-between align-items-center">
+            <span class="fw-semibold small">Alternative claims</span>
+            <button type="button" class="btn btn-sm btn-light" title="Remove the alternative claims"
+                    @click="updateExtraClaims(null)"><i class="bi-trash3"></i></button>
+        </div>
+        <p class="form-text mt-0 mb-1">
+            Presented with the checked claims: the first option the credential satisfies.
+        </p>
+        <div v-for="(option, index) in extraClaims.options" :key="index" class="mb-2">
+            <div class="d-flex justify-content-between align-items-center">
+                <span class="small">
+                    Option {{ index + 1 }}<span v-if="index === 0" class="text-muted"> (preferred)</span>
+                    <span v-if="option.length === 0" class="text-muted">: no further claims</span>
+                </span>
+                <span class="btn-group btn-group-sm">
+                    <button type="button" class="btn btn-light" :disabled="index === 0" title="Prefer this option"
+                            @click="moveOption(index, -1)"><i class="bi-arrow-up"></i></button>
+                    <button type="button" class="btn btn-light" :disabled="index === extraClaims.options.length - 1"
+                            title="Prefer the next option" @click="moveOption(index, 1)"><i class="bi-arrow-down"></i></button>
+                    <button type="button" class="btn btn-light" title="Remove this option"
+                            @click="removeOption(index)"><i class="bi-trash3"></i></button>
+                </span>
+            </div>
+            <claim-picker :claims="option" :addable="addable(option)" :names="names"
+                          @update="claims => updateOption(index, claims)"></claim-picker>
+        </div>
+        <button type="button" class="btn btn-sm btn-light" @click="addOption()"><i class="bi-plus"></i>Option</button>
+        <div v-if="isoAlternatives && isoAlternatives.unexpressible.length" class="alert alert-warning small py-1 px-2 mt-2 mb-0" role="note">
+            ISO 18013-7 Annex C can not express
+            option {{ isoAlternatives.unexpressible.join(', option ') }}, as
+            {{ isoAlternatives.unexpressible.length > 1 ? 'they add' : 'it adds' }} no claim to those all options share:
+            over ISO, only the checked claims<span v-if="isoAlternatives.shared.length"> and those all options share</span>
+            are requested, without any alternatives.
+        </div>
+        <div v-else-if="isoAlternatives" class="alert alert-info small py-1 px-2 mt-2 mb-0" role="note">
+            Over ISO 18013-7 Annex C, each claim of option 1 is requested with the other options as its alternatives:
+            the wallet may replace each claim by a whole other option, and wallets before ISO/IEC 18013-5:2026 present
+            option 1 only.
+        </div>
     </div>
 </template>
 <div v-else>
