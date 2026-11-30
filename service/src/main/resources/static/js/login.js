@@ -47,6 +47,9 @@ function claimsOf(credential) {
     return required.length || ifAvailable.length ? {type: 'all', required, ifAvailable} : undefined
 }
 
+// The controller of the purposes of use cases ISO/IEC DIS 18013-5:2026, 10.2.5 defines, e.g. 3 for age verification
+const ISO_PURPOSE_CONTROLLER = 'org.iso.jtc1.sc17'
+
 // The ID of each credential: the one it has (e.g. of a test case), or one derived from its type, unique in the request
 function credentialIds(credentials) {
     const used = new Set(credentials.map(credential => credential.id).filter(Boolean))
@@ -76,6 +79,8 @@ const createBasicSetup = function (config, options = {}) {
         // the ISO DeviceRequest of the typed request, or why ISO can not express it
         deviceRequest: null,
         deviceRequestError: null,
+        // sets of credentials (each option by the uids of its credentials), or none to require every credential
+        sets: null,
         // whether the DCQL query has been edited, and is requested as is instead of the typed request
         rawDcql: false,
         selectedWrpacId: null,
@@ -123,12 +128,19 @@ const createBasicSetup = function (config, options = {}) {
 
     // The typed request of the form (PresentationRequestDto): every credential of a chosen type and presentation type,
     // with its claims as claims path pointers, e.g. ["address", "street_address"] or [namespace, element], see
-    // claimsOf. Every credential is required.
+    // claimsOf, and the sets of alternative combinations of them, or none to require every credential.
     function createPresentationRequest() {
         const credentials = reqSelection.value.credentials
             .filter(credential => credential.schemeType?.value && FORMATS[credential.representation?.value])
         const ids = credentialIds(credentials)
+        const idByUid = new Map(credentials.map((credential, index) => [credential.uid, ids[index]]))
+        const sets = (reqSelection.value.sets || []).map(set => ({
+            options: set.options.map(option => option.map(uid => idByUid.get(uid)).filter(Boolean)),
+            required: set.required,
+            ...(set.purpose ? {purposeHints: {[ISO_PURPOSE_CONTROLLER]: set.purpose}} : {}),
+        }))
         return {
+            ...(sets.length ? {sets} : {}),
             credentials: credentials.map((credential, index) => {
                 const {format, typeMember} = FORMATS[credential.representation.value]
                 const claims = claimsOf(credential)
@@ -302,6 +314,7 @@ const createBasicSetup = function (config, options = {}) {
             credentials: credentials,
             profileLabel: profile.label,
             profileName: profile.name,
+            sets: null,
             rawDcql: false,
             selectedWrpacId: reqSelection.value.selectedWrpacId ?? null,
             selectedWrprcId: reqSelection.value.selectedWrprcId ?? null,
@@ -361,6 +374,13 @@ const createBasicSetup = function (config, options = {}) {
         handleRequestChanged()
     }
 
+    // Sets of credentials, or none to require every credential
+    async function updateSets(sets) {
+        console.log('updateSets', sets)
+        reqSelection.value.sets = sets
+        handleRequestChanged()
+    }
+
     // Optional claims ({type: 'optional', claims}) or alternative ones ({type: 'alternatives', options}) of a
     // credential, each claim by the key of its path, or none
     async function updateExtraClaims(credential, extraClaims) {
@@ -385,6 +405,12 @@ const createBasicSetup = function (config, options = {}) {
         console.log('removeCredential', credential)
         const index = reqSelection.value.credentials.indexOf(credential)
         reqSelection.value.credentials.splice(index, 1)
+        if (reqSelection.value.sets) {
+            reqSelection.value.sets = reqSelection.value.sets.map(set => ({
+                ...set,
+                options: set.options.map(option => option.filter(uid => uid !== credential.uid)),
+            }))
+        }
         handleRequestChanged()
     }
 
@@ -788,6 +814,7 @@ const createBasicSetup = function (config, options = {}) {
         updateDcqlQuery,
         updateAttribute,
         updateExtraClaims,
+        updateSets,
         generateQrCode,
         startPeriodicUpdate,
         resetRequestChanged,

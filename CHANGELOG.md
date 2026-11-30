@@ -14,6 +14,7 @@ Version 10.0.0 (unreleased):
  - UI: Request the form as typed presentation, each credential with an ID derived from its type, e.g. `pid`, and offer ISO 18013-7 Annex C if the service could build its `DeviceRequest`, telling why not otherwise, instead of if every credential is an mdoc
  - Android app: Create the transaction with the typed presentation of the PID, without building its DCQL query first
  - UI: Request optional claims of a credential, presented only if it contains them all, or alternative claims, of which the first option it satisfies is presented, besides the checked claims
+ - UI: Request sets of credentials, each required or optional, with options of credentials to present together, and a purpose of the set for ISO 18013-7 Annex C
 
 Version 9.0.0:
  - Update to VC-K 9.0.0

@@ -1,4 +1,5 @@
 import AttributeSelectComp from './attribute-select-comp.js'
+import CredentialSetsComp from './credential-sets-comp.js'
 import { decodeCoseSign1Payload } from '../cbor.js'
 
 export default {
@@ -15,7 +16,8 @@ export default {
         activeProfileName: { default: null }
     },
     components: {
-        'attribute-select-comp': AttributeSelectComp
+        'attribute-select-comp': AttributeSelectComp,
+        'credential-sets-comp': CredentialSetsComp,
     },
     emits: [
         'updateSchemeType',
@@ -24,6 +26,7 @@ export default {
         'updateSelectedWrprc',
         'updateAttribute',
         'updateExtraClaims',
+        'updateSets',
         'addCredential',
         'removeCredential',
         'generateQrCode'
@@ -297,6 +300,7 @@ export default {
             Requested Credential
         </button>
     </p>
+    <credential-sets-comp :request="request" @update-sets="$emit('updateSets', $event)"></credential-sets-comp>
 </div>
 
 <div class="row mb-3">
