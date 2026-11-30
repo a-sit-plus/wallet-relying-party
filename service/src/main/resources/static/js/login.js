@@ -288,15 +288,24 @@ const createBasicSetup = function (config, options = {}) {
                 // profile entry — inline page profiles omit them, which left Attributes blank until reselect.
                 validRepresentations: schemeType ? schemeType.validRepresentations : undefined,
                 sd: schemeType ? schemeType.sd : credential.sd,
-                attributes: attrs
+                attributes: attrs,
+                // optional or alternative claims of the profile, each claim by the key of its path
+                extraClaims: credential.extraClaims ?? null,
             })
         }
+        // sets of the profile, referencing its credentials by their IDs
+        const uidById = new Map(credentials.map(credential => [credential.id, credential.uid]))
+        const sets = profile.sets?.map(set => ({
+            required: set.required,
+            purpose: set.purpose ?? null,
+            options: set.options.map(option => option.map(id => uidById.get(id)).filter(uid => uid != null)),
+        })) ?? null
 
         reqSelection.value = {
             credentials: credentials,
             profileLabel: profile.label,
             profileName: profile.name,
-            sets: null,
+            sets: sets,
             rawDcql: false,
             selectedWrpacId: reqSelection.value.selectedWrpacId ?? null,
             selectedWrprcId: reqSelection.value.selectedWrprcId ?? null,
@@ -304,6 +313,27 @@ const createBasicSetup = function (config, options = {}) {
         console.log('updateProfile result', reqSelection.value)
 
         handleRequestChanged()
+    }
+
+    // Loads an example request (see request-examples.js) into the form of the current profile
+    async function loadExample(example) {
+        console.log('loadExample', example)
+        await updateProfile({
+            label: reqSelection.value.profileLabel,
+            name: reqSelection.value.profileName,
+            sets: example.sets,
+            credentials: example.credentials.map(credential => ({
+                id: credential.id,
+                schemeType: credential.schemeType,
+                representation: credential.representation,
+                attributes: credential.claims.map(path => ({path, isSelected: true})),
+                extraClaims: credential.extraClaims?.type === 'optional'
+                    ? {type: 'optional', claims: credential.extraClaims.claims.map(pathKey)}
+                    : credential.extraClaims?.type === 'alternatives'
+                        ? {type: 'alternatives', options: credential.extraClaims.options.map(option => option.map(pathKey))}
+                        : null,
+            })),
+        })
     }
 
     async function updateSchemeType(credential, schemeType) {
@@ -804,6 +834,7 @@ const createBasicSetup = function (config, options = {}) {
         error,
         reqChanged,
         updateProfile,
+        loadExample,
         updateSchemeType,
         updateRepresentation,
         updateSelectedWrpac,

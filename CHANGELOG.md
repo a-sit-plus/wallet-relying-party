@@ -19,6 +19,7 @@ Version 10.0.0 (unreleased):
  - UI: Set the ID of a requested credential, accept several credentials of its type (`multiple`), and the data elements of an mdoc the verifier intends to retain, under "Advanced" of each credential
  - Request credentials only of issuers certified by trusted certificate authorities, as `trustedAuthorities` of a typed credential: the IDs of the authorities `GET /api/trust/issuer-authorities` lists, those of the issuance anchors this service trusts per credential type, requested by their subject key identifiers as DCQL `trusted_authorities` of type `aki` and ISO `issuerIdentifiers`
  - UI: Accept only issuers certified by checked authorities, under "Advanced" of each credential
+ - UI: Load example requests on the custom request page: alternative claims for age verification, optional claims of the PID, a set of PID or mDL, and a required and an optional set with their ISO purposes
  - Fix: Expect the origin of `app.public-context` in DC API requests, e.g. `https://rp.example.com` of `https://rp.example.com/`, instead of the URL as configured, which wallets reject in signed OpenID4VP requests as not matching the calling origin, if it has a path or a trailing slash
 
 Version 9.0.0:
