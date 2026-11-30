@@ -212,7 +212,7 @@ export default {
                         <label class="form-check-label" :for="'dcapi-iso-' + profile.name">ISO 18013-7 Annex C</label>
                     </div>
                     <div v-if="(!flow || flow === 'annex-c') && !isoMdocRequest && isoMdocUnavailableReason"
-                         class="form-text text-start mb-2">
+                         class="alert alert-info small text-start py-1 px-2 mb-2" role="note">
                         ISO 18013-7 Annex C is not available: {{ isoMdocUnavailableReason }}
                     </div>
                     <div v-if="!flow" class="form-check text-start">

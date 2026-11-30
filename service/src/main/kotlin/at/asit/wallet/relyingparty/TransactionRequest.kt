@@ -19,12 +19,17 @@ data class TransactionRequest(
     val selectedWrprcId: Int? = null,
     val profileName: String? = null,
 ) {
-    /** What the transaction requests, failing unless exactly one of [presentation] and [dcqlQuery] is set. */
-    suspend fun toRequestSource(): RequestSource {
+    /**
+     * What the transaction requests, failing unless exactly one of [presentation] and [dcqlQuery] is set, with the
+     * trusted authorities of [presentation] resolved by [authorities].
+     */
+    suspend fun toRequestSource(
+        authorities: IssuerAuthorityResolver = IssuerAuthorityResolver.None,
+    ): RequestSource {
         require((presentation == null) != (dcqlQuery == null)) {
             "Request either a presentation or a DCQL query"
         }
-        return presentation?.let { RequestSource.Typed(it.toRequestedPresentation()) }
+        return presentation?.let { RequestSource.Typed(it.toRequestedPresentation(authorities)) }
             ?: RequestSource.RawDcql(DCQLRequest(checkNotNull(dcqlQuery)))
     }
 }

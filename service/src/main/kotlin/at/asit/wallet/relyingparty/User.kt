@@ -1,5 +1,6 @@
 package at.asit.wallet.relyingparty
 
+import at.asitplus.openid.dcql.DCQLIsoMdocCredentialQuery
 import at.asitplus.wallet.eupid.EuPidDataElements
 import at.asitplus.wallet.eupidsdjwt.EuPidSdJwtDataElements
 import at.asitplus.wallet.lib.data.CredentialToJsonConverter
@@ -27,6 +28,7 @@ data class User(
     val credentials: Collection<ApiItemCredential>?,
     val presentationError: String?,
     val validation: ValidationNodeView? = null,
+    val credentialSets: List<ApiItemCredentialSet>? = null,
 ) : AuthenticatedPrincipal {
     @Transient
     val apiItem = ApiItem(
@@ -35,6 +37,7 @@ data class User(
         presentationError = presentationError,
         credentials = credentials ?: listOf(),
         validation = validation,
+        credentialSets = credentialSets,
     )
 
     override fun getName(): String =
@@ -70,21 +73,25 @@ fun ApiItemCredential.getClaim(claim: String) = allFields?.entries
     }
 
 /**
- * The result of the wallet's response: the claims of every accepted presentation, the reason of every rejected one,
- * and the report with every check, as decided under the policy of the verifier.
+ * The result of the wallet's response to the request of [source]: the claims of every accepted presentation, the
+ * reason of every rejected one, the report with every check, as decided under the policy of the verifier, and the
+ * credential sets of the request with the option it satisfies.
  */
-fun DcApiResponseResult.convertToUser(): User = when (this) {
-    is AuthnResponseResult.Success -> User(
-        credentials = presentationValidations.flatMap { (queryId, validations) ->
-            validations.flatMap { it.toApiItemCredentials(queryId.string) }
-        },
-        presentationError = validationReport.rejectionSummary(),
-        validation = validationReport.toView(
-            childTitles = presentationValidations.flatMap { (queryId, validations) ->
-                validations.map { "Presentation for query '${queryId.string}'" }
-            },
-        ),
-    )
+fun DcApiResponseResult.convertToUser(source: RequestSource): User = when (this) {
+    is AuthnResponseResult.Success -> presentationValidations.flatMap { (queryId, validations) ->
+        validations.flatMap { it.toApiItemCredentials(queryId.string) }
+    }.let { credentials ->
+        User(
+            credentials = credentials,
+            presentationError = validationReport.rejectionSummary(),
+            validation = validationReport.toView(
+                childTitles = presentationValidations.flatMap { (queryId, validations) ->
+                    validations.map { "Presentation for query '${queryId.string}'" }
+                },
+            ),
+            credentialSets = source.credentialSets()?.satisfiedBy(credentials.acceptedQueryIds()),
+        )
+    }
 
     // Wallet-controlled text, escaped by the frontend when displaying it
     is AuthnResponseResult.Error -> User(
@@ -92,19 +99,66 @@ fun DcApiResponseResult.convertToUser(): User = when (this) {
         presentationError = listOfNotNull("Wallet error: ${error.error}", error.errorDescription).joinToString(", "),
     )
 
-    is Iso180137AnnexCWrapper -> User(
-        credentials = presentationValidations.flatMap { it.toApiItemCredentials(queryId = null) },
-        presentationError = validationReport.rejectionSummary(),
-        validation = validationReport.toView(
-            childTitles = presentationValidations.indices.map { "Document ${it + 1}" },
-        ),
-    )
+    // The documents do not tell which document request they answer, so each gets the query of its docType, if only
+    // one query requests it
+    is Iso180137AnnexCWrapper -> source.mdocQueryIds().let { queryIds ->
+        val documents = presentationValidations.map { validation ->
+            validation.toApiItemCredentials(queryId = null).map { it.copy(queryId = queryIds[it.credentialType]) }
+        }
+        val credentials = documents.flatten()
+        User(
+            credentials = credentials,
+            presentationError = validationReport.rejectionSummary(),
+            validation = validationReport.toView(
+                childTitles = documents.mapIndexed { index, document ->
+                    "Document ${index + 1}" + (document.firstOrNull()?.queryId?.let { " for query '$it'" } ?: "")
+                },
+            ),
+            credentialSets = source.credentialSets()?.satisfiedBy(credentials.acceptedQueryIds()),
+        )
+    }
 
     is Iso180137AnnexCError -> User(
         credentials = null,
         presentationError = "Wallet error: device response status $status",
     )
 }
+
+/**
+ * The credential sets [source] requested, `null` if it requested every credential without a purpose: those of a typed
+ * request, with their purposes, and the DCQL credential sets of a raw query.
+ */
+internal fun RequestSource.credentialSets(): List<ApiItemCredentialSet>? = when (this) {
+    is RequestSource.Typed -> presentation.sets
+        .takeIf { dcqlRequest.dcqlQuery.credentialSets != null || it.any { set -> set.purposeHints.isNotEmpty() } }
+        ?.map { set ->
+            ApiItemCredentialSet(
+                required = set.required,
+                purposeHints = set.purposeHints,
+                options = set.options.map { option -> option.map { it.id } },
+            )
+        }
+
+    is RequestSource.RawDcql -> dcqlRequest.dcqlQuery.credentialSets?.map { set ->
+        ApiItemCredentialSet(required = set.required, options = set.options.map { option -> option.map { it.string } })
+    }
+}
+
+/** These sets, each with the first option all credentials of which are among the [accepted] queries. */
+internal fun List<ApiItemCredentialSet>.satisfiedBy(accepted: Set<String>): List<ApiItemCredentialSet> = map { set ->
+    set.copy(satisfiedOption = set.options.indexOfFirst { accepted.containsAll(it) }.takeIf { it >= 0 })
+}
+
+/** The IDs of the queries [ValidationDecision.ACCEPTED] credentials answer. */
+private fun List<ApiItemCredential>.acceptedQueryIds(): Set<String> =
+    filter { it.decision == ValidationDecision.ACCEPTED }.mapNotNullTo(mutableSetOf()) { it.queryId }
+
+/** The IDs of the mdoc credential queries [source] requested by their docType, of docTypes only one query requests. */
+internal fun RequestSource.mdocQueryIds(): Map<String, String> = dcqlRequest.dcqlQuery.credentials
+    .filterIsInstance<DCQLIsoMdocCredentialQuery>()
+    .groupBy { it.meta.doctypeValue }
+    .filterValues { it.size == 1 }
+    .mapValues { (_, queries) -> queries.single().id.string }
 
 /**
  * The credentials of an accepted presentation with their claims, or for a rejected one a single entry telling why,

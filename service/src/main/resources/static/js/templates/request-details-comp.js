@@ -1,4 +1,6 @@
 import AttributeSelectComp from './attribute-select-comp.js'
+import CredentialSetsComp from './credential-sets-comp.js'
+import CredentialOptionsComp from './credential-options-comp.js'
 import { decodeCoseSign1Payload } from '../cbor.js'
 
 export default {
@@ -15,7 +17,9 @@ export default {
         activeProfileName: { default: null }
     },
     components: {
-        'attribute-select-comp': AttributeSelectComp
+        'attribute-select-comp': AttributeSelectComp,
+        'credential-sets-comp': CredentialSetsComp,
+        'credential-options-comp': CredentialOptionsComp,
     },
     emits: [
         'updateSchemeType',
@@ -23,6 +27,9 @@ export default {
         'updateSelectedWrpac',
         'updateSelectedWrprc',
         'updateAttribute',
+        'updateExtraClaims',
+        'updateSets',
+        'updateCredentialOptions',
         'addCredential',
         'removeCredential',
         'generateQrCode'
@@ -275,6 +282,9 @@ export default {
                 </div>
             </div>
         </fieldset>
+        <credential-options-comp v-if="credential.schemeType" :credential="credential" :request="request"
+                                 @update-credential-options="(credential, changes) => $emit('updateCredentialOptions', credential, changes)">
+        </credential-options-comp>
     </div>
 
     <div :class="singleColumn ? '' : 'col-lg-5'">
@@ -282,7 +292,8 @@ export default {
             <legend class="col-form-label col-sm-4 pt-0 fw-bold">Attributes</legend>
             <div class="col-sm-8">
                 <attribute-select-comp :credential="credential"
-                                       @update-attribute="$emit('updateAttribute', $event)">
+                                       @update-attribute="$emit('updateAttribute', $event)"
+                                       @update-extra-claims="(credential, extraClaims) => $emit('updateExtraClaims', credential, extraClaims)">
                 </attribute-select-comp>
             </div>
         </fieldset>
@@ -295,6 +306,7 @@ export default {
             Requested Credential
         </button>
     </p>
+    <credential-sets-comp :request="request" @update-sets="$emit('updateSets', $event)"></credential-sets-comp>
 </div>
 
 <div class="row mb-3">

@@ -1,5 +1,6 @@
 import {createApp, ref, watch, computed, nextTick} from 'vue'
 import {pathKey} from './claim-paths.js'
+import {FORMATS, credentialIds, requestedCredentials} from './credential-ids.js'
 
 // --- STATIC --------------------------------------------------------
 
@@ -17,32 +18,24 @@ const URLs = {
 // identifies a requested credential in the form (keys, radio groups), as scheme labels are not unique
 let nextCredentialUid = 0
 
-// The DCQL format of each presentation type (OpenID4VP 1.0, B), and the member naming its credential type
-const FORMATS = {
-    SD_JWT: {format: 'dc+sd-jwt', typeMember: 'vct'},
-    ISO_MDOC: {format: 'mso_mdoc', typeMember: 'docType'},
-    PLAIN_JWT: {format: 'jwt_vc_json', typeMember: 'type'},
+// The claims of a credential (JsonClaimsDto or MdocClaimsDto): the checked ones are required, with the optional
+// claims if the credential contains them all, or with the first option of alternative claims it satisfies. Without any,
+// the service requests the mandatory claims of its type.
+function claimsOf(credential) {
+    const paths = keys => keys
+        .map(key => credential.attributes.find(attr => pathKey(attr.path) === key)?.path)
+        .filter(Boolean)
+    const required = credential.attributes.filter(attr => attr.isSelected).map(attr => attr.path)
+    const extraClaims = credential.extraClaims
+    if (extraClaims?.type === 'alternatives') {
+        return {type: 'alternatives', common: required, options: extraClaims.options.map(paths)}
+    }
+    const ifAvailable = extraClaims?.type === 'optional' ? paths(extraClaims.claims) : []
+    return required.length || ifAvailable.length ? {type: 'all', required, ifAvailable} : undefined
 }
 
-// An ID of a DCQL Credential Query (OpenID4VP 1.0, 6.1) for a credential type: its last name that is not a version,
-// e.g. "pid" for urn:eudi:pid:1 and eu.europa.ec.eudi.pid.1, or "mDL" for org.iso.18013.5.1.mDL
-function credentialIdBase(identifier) {
-    const names = String(identifier || '').split(/[:.]/).filter(name => name && !/^\d+$/.test(name))
-    return (names.pop() || 'credential').replace(/[^A-Za-z0-9_-]/g, '_')
-}
-
-// The ID of each credential: the one it has (e.g. of a test case), or one derived from its type, unique in the request
-function credentialIds(credentials) {
-    const used = new Set(credentials.map(credential => credential.id).filter(Boolean))
-    return credentials.map(credential => {
-        if (credential.id) return credential.id
-        const base = credentialIdBase(credential.schemeType?.value)
-        let id = base
-        for (let n = 2; used.has(id); n++) id = `${base}_${n}`
-        used.add(id)
-        return id
-    })
-}
+// The controller of the purposes of use cases ISO/IEC DIS 18013-5:2026, 10.2.5 defines, e.g. 3 for age verification
+const ISO_PURPOSE_CONTROLLER = 'org.iso.jtc1.sc17'
 
 function normalizeCertificateItems(items) {
     if (!Array.isArray(items)) return []
@@ -60,6 +53,8 @@ const createBasicSetup = function (config, options = {}) {
         // the ISO DeviceRequest of the typed request, or why ISO can not express it
         deviceRequest: null,
         deviceRequestError: null,
+        // sets of credentials (each option by the uids of its credentials), or none to require every credential
+        sets: null,
         // whether the DCQL query has been edited, and is requested as is instead of the typed request
         rawDcql: false,
         selectedWrpacId: null,
@@ -106,21 +101,36 @@ const createBasicSetup = function (config, options = {}) {
     // --- FUNCTIONS -----------------------------------------------
 
     // The typed request of the form (PresentationRequestDto): every credential of a chosen type and presentation type,
-    // with its selected claims as claims path pointers, e.g. ["address", "street_address"] or [namespace, element],
-    // or, without any, the mandatory claims of its type, which the service adds. Every credential is required.
+    // with its claims as claims path pointers, e.g. ["address", "street_address"] or [namespace, element], see
+    // claimsOf, and the sets of alternative combinations of them, or none to require every credential.
     function createPresentationRequest() {
-        const credentials = reqSelection.value.credentials
-            .filter(credential => credential.schemeType?.value && FORMATS[credential.representation?.value])
+        const credentials = requestedCredentials(reqSelection.value.credentials)
         const ids = credentialIds(credentials)
+        const idByUid = new Map(credentials.map((credential, index) => [credential.uid, ids[index]]))
+        const sets = (reqSelection.value.sets || []).map(set => ({
+            options: set.options.map(option => option.map(uid => idByUid.get(uid)).filter(Boolean)),
+            required: set.required,
+            ...(set.purpose ? {purposeHints: {[ISO_PURPOSE_CONTROLLER]: set.purpose}} : {}),
+        }))
         return {
+            ...(sets.length ? {sets} : {}),
             credentials: credentials.map((credential, index) => {
                 const {format, typeMember} = FORMATS[credential.representation.value]
-                const selected = credential.attributes.filter(x => x.isSelected).map(x => x.path)
+                const claims = claimsOf(credential)
+                const retained = credential.representation.value === 'ISO_MDOC'
+                    ? (credential.intentToRetain || [])
+                        .map(key => credential.attributes.find(attr => pathKey(attr.path) === key))
+                        .filter(attr => attr?.isSelected)
+                        .map(attr => attr.path)
+                    : []
                 return {
                     format,
                     id: ids[index],
                     [typeMember]: credential.schemeType.value,
-                    ...(selected.length ? {claims: {type: 'all', required: selected}} : {}),
+                    ...(claims ? {claims} : {}),
+                    ...(credential.multiple ? {multiple: true} : {}),
+                    ...(credential.trustedAuthorities?.length ? {trustedAuthorities: credential.trustedAuthorities} : {}),
+                    ...(retained.length ? {intentToRetain: retained} : {}),
                 }
             }),
         }
@@ -278,14 +288,24 @@ const createBasicSetup = function (config, options = {}) {
                 // profile entry — inline page profiles omit them, which left Attributes blank until reselect.
                 validRepresentations: schemeType ? schemeType.validRepresentations : undefined,
                 sd: schemeType ? schemeType.sd : credential.sd,
-                attributes: attrs
+                attributes: attrs,
+                // optional or alternative claims of the profile, each claim by the key of its path
+                extraClaims: credential.extraClaims ?? null,
             })
         }
+        // sets of the profile, referencing its credentials by their IDs
+        const uidById = new Map(credentials.map(credential => [credential.id, credential.uid]))
+        const sets = profile.sets?.map(set => ({
+            required: set.required,
+            purpose: set.purpose ?? null,
+            options: set.options.map(option => option.map(id => uidById.get(id)).filter(uid => uid != null)),
+        })) ?? null
 
         reqSelection.value = {
             credentials: credentials,
             profileLabel: profile.label,
             profileName: profile.name,
+            sets: sets,
             rawDcql: false,
             selectedWrpacId: reqSelection.value.selectedWrpacId ?? null,
             selectedWrprcId: reqSelection.value.selectedWrprcId ?? null,
@@ -295,10 +315,34 @@ const createBasicSetup = function (config, options = {}) {
         handleRequestChanged()
     }
 
+    // Loads an example request (see request-examples.js) into the form of the current profile
+    async function loadExample(example) {
+        console.log('loadExample', example)
+        await updateProfile({
+            label: reqSelection.value.profileLabel,
+            name: reqSelection.value.profileName,
+            sets: example.sets,
+            credentials: example.credentials.map(credential => ({
+                id: credential.id,
+                schemeType: credential.schemeType,
+                representation: credential.representation,
+                attributes: credential.claims.map(path => ({path, isSelected: true})),
+                extraClaims: credential.extraClaims?.type === 'optional'
+                    ? {type: 'optional', claims: credential.extraClaims.claims.map(pathKey)}
+                    : credential.extraClaims?.type === 'alternatives'
+                        ? {type: 'alternatives', options: credential.extraClaims.options.map(option => option.map(pathKey))}
+                        : null,
+            })),
+        })
+    }
+
     async function updateSchemeType(credential, schemeType) {
         console.log('updateSchemeType', schemeType)
         credential.schemeType = schemeType
         credential.attributes = schemeType.attributes.map(attr => ({...attr}))
+        credential.extraClaims = null
+        credential.intentToRetain = []
+        credential.trustedAuthorities = []
         credential.validRepresentations = schemeType.validRepresentations
         credential.sd = schemeType.sd
         // pre-select the first valid representation if none is selected or the current one is not supported
@@ -330,6 +374,40 @@ const createBasicSetup = function (config, options = {}) {
     async function updateAttribute(attribute) {
         console.log('updateAttribute', attribute)
         attribute.isSelected = !attribute.isSelected
+        if (attribute.isSelected) {
+            // a checked claim is required, so it is no longer optional or part of an alternative
+            const key = pathKey(attribute.path)
+            for (const credential of reqSelection.value.credentials) {
+                if (!credential.attributes.includes(attribute) || !credential.extraClaims) continue
+                const extraClaims = credential.extraClaims
+                credential.extraClaims = extraClaims.type === 'optional'
+                    ? {...extraClaims, claims: extraClaims.claims.filter(it => it !== key)}
+                    : {...extraClaims, options: extraClaims.options.map(option => option.filter(it => it !== key))}
+            }
+        }
+        handleRequestChanged()
+    }
+
+    // The ID of a credential's query (null to derive it), whether several credentials may be presented, for an mdoc
+    // the keys of the data elements to retain, and the IDs of the authorities whose issuers are accepted
+    async function updateCredentialOptions(credential, changes) {
+        console.log('updateCredentialOptions', changes)
+        Object.assign(credential, changes)
+        handleRequestChanged()
+    }
+
+    // Sets of credentials, or none to require every credential
+    async function updateSets(sets) {
+        console.log('updateSets', sets)
+        reqSelection.value.sets = sets
+        handleRequestChanged()
+    }
+
+    // Optional claims ({type: 'optional', claims}) or alternative ones ({type: 'alternatives', options}) of a
+    // credential, each claim by the key of its path, or none
+    async function updateExtraClaims(credential, extraClaims) {
+        console.log('updateExtraClaims', extraClaims)
+        credential.extraClaims = extraClaims
         handleRequestChanged()
     }
 
@@ -349,6 +427,12 @@ const createBasicSetup = function (config, options = {}) {
         console.log('removeCredential', credential)
         const index = reqSelection.value.credentials.indexOf(credential)
         reqSelection.value.credentials.splice(index, 1)
+        if (reqSelection.value.sets) {
+            reqSelection.value.sets = reqSelection.value.sets.map(set => ({
+                ...set,
+                options: set.options.map(option => option.filter(uid => uid !== credential.uid)),
+            }))
+        }
         handleRequestChanged()
     }
 
@@ -357,6 +441,13 @@ const createBasicSetup = function (config, options = {}) {
         reqSelection.value.dcqlQuery = dcqlQuery
         reqSelection.value.rawDcql = true
         compareRequestChanged()
+    }
+
+    // Requests the form again instead of the edited DCQL query, building its queries anew
+    async function resetDcqlQuery() {
+        console.log('resetDcqlQuery')
+        requestedCredentialsChanged.value.oldRequestedCredentialsJSON = null
+        await handleRequestChanged()
     }
 
     function validate() {
@@ -743,6 +834,7 @@ const createBasicSetup = function (config, options = {}) {
         error,
         reqChanged,
         updateProfile,
+        loadExample,
         updateSchemeType,
         updateRepresentation,
         updateSelectedWrpac,
@@ -750,7 +842,11 @@ const createBasicSetup = function (config, options = {}) {
         addCredential,
         removeCredential,
         updateDcqlQuery,
+        resetDcqlQuery,
         updateAttribute,
+        updateExtraClaims,
+        updateSets,
+        updateCredentialOptions,
         generateQrCode,
         startPeriodicUpdate,
         resetRequestChanged,

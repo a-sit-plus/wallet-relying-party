@@ -1,5 +1,8 @@
 import ValidationReportComp from './validation-report-comp.js'
 
+// The purposes of use cases ISO/IEC DIS 18013-5:2026, 10.2.5 defines, by their code of the controller ISO
+const ISO_PURPOSES = {1: 'identity verification', 2: 'driving privilege verification', 3: 'age verification'}
+
 export default {
     components: {
         ValidationReportComp,
@@ -52,6 +55,14 @@ export default {
             return Object.keys(claimsOf(credential)).length > 0
         }
 
+        // e.g. "required, for age verification"
+        function setDescription(set) {
+            const purposes = Object.entries(set.purposeHints || {})
+                .map(([controller, code]) => controller === 'org.iso.jtc1.sc17' && ISO_PURPOSES[code]
+                    ? ISO_PURPOSES[code] : `purpose ${code} of ${controller}`)
+            return [set.required ? 'required' : 'optional', ...purposes.map(it => `for ${it}`)].join(', ')
+        }
+
         function credentialJson(credential) {
             return JSON.stringify(claimsOf(credential), null, 2)
         }
@@ -64,6 +75,7 @@ export default {
             isAccepted,
             hasClaims,
             credentialJson,
+            setDescription,
         }
     },
     template: `
@@ -99,6 +111,19 @@ export default {
                               Less Details
                               <i class="bi-caret-up-fill"></i>
                           </button>
+                      </div>
+
+                      <div v-if="item.credentialSets" class="border rounded p-2 my-3">
+                          <h4 class="h6">Credential sets</h4>
+                          <div v-for="(set, index) in item.credentialSets" :key="index" class="small mb-1">
+                              <span class="fw-semibold">Set {{ index + 1 }}</span>
+                              <span class="text-body-secondary"> ({{ setDescription(set) }}): </span>
+                              <span v-if="set.satisfiedOption != null">
+                                  option {{ set.satisfiedOption + 1 }} presented,
+                                  <span class="text-primary font-monospace">{{ set.options[set.satisfiedOption].join(', ') }}</span>
+                              </span>
+                              <span v-else class="text-body-secondary">no option presented</span>
+                          </div>
                       </div>
 
                       <div v-for="(credential, key) in item.credentials" :key="key"

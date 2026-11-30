@@ -8,6 +8,7 @@ object Paths {
     object Api {
         const val ItemsUrl = "/api/items"
         const val SingleUrl = "/api/single"
+        const val IssuerAuthoritiesUrl = "/api/trust/issuer-authorities"
     }
 
     object Transaction {

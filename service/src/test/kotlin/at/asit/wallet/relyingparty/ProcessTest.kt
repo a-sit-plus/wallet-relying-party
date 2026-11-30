@@ -146,6 +146,39 @@ class ProcessTest {
     }
 
     @Test
+    fun `issuer authorities are listed with their credential types`() = runTest {
+        val result = mockMvc.get(Paths.Api.IssuerAuthoritiesUrl).andReturn().awaitAsync()
+
+        assertEquals(200, result.response.status)
+        Json.decodeFromString<List<IssuerAuthority>>(result.response.contentAsString).forEach {
+            assertTrue(it.id.matches(Regex("[0-9a-f]+")), it.id)
+            assertTrue(it.credentialTypes.isNotEmpty(), it.toString())
+        }
+    }
+
+    @Test
+    fun `transaction creation rejects an unknown trusted authority`() = runTest {
+        val result = mockMvc.post(Paths.Transaction.CreateUrl) {
+            content = Json.encodeToString(
+                TransactionRequest(
+                    presentation = PresentationRequestDto(
+                        listOf(
+                            CredentialDto.SdJwt(
+                                id = "atomic",
+                                vct = AtomicAttribute2023.sdJwtType,
+                                trustedAuthorities = listOf("00"),
+                            )
+                        )
+                    )
+                )
+            )
+            contentType = MediaType.APPLICATION_JSON
+        }.andReturn().awaitAsync()
+
+        assertEquals(400, result.response.status)
+    }
+
+    @Test
     fun `transaction creation requires a presentation or DCQL`() = runTest {
         val dcqlQuery = CredentialPresentationRequestBuilder(
             RequestedCredential.VcJwt(AtomicAttribute2023)

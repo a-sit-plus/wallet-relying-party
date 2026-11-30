@@ -7,6 +7,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import java.net.URI
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
@@ -32,6 +33,14 @@ class AppConfigurationPropertiesTest {
 
         assertEquals(listOf("First service", "Second service"), configuration.wrp?.ac?.map { it.label })
         assertEquals(listOf("first", "second"), configuration.wrp?.ac?.map { it.keystore.alias })
+    }
+
+    @Test
+    fun `the origin of the public context has no path or trailing slash`() {
+        assertEquals("https://192.168.1.23:8443", URI("https://192.168.1.23:8443/").toURL().origin)
+        assertEquals("https://wallet-rp.example.com", URI("https://wallet-rp.example.com/rp/").toURL().origin)
+        assertEquals("https://wallet-rp.example.com", URI("HTTPS://Wallet-RP.example.com:443").toURL().origin)
+        assertEquals("http://localhost:8080", URI("http://localhost:8080").toURL().origin)
     }
 
     @Test

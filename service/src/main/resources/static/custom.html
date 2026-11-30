@@ -23,7 +23,7 @@
             "success-alert-comp": "./js/templates/success-alert-comp.js",
             "login-options-comp": "./js/templates/login-options-comp.js",
             "request-details-comp": "./js/templates/request-details-comp.js",
-            "request-details-comp-rich": "./js/templates/request-details-comp-rich.js",
+            "request-preview-comp": "./js/templates/request-preview-comp.js",
             "accordion-comp": "./js/templates/accordion-comp.js",
             "main-config": "./js/login-config.js"
           }
@@ -40,7 +40,9 @@
         import LoginOptionsComp from 'login-options-comp'
         import RequestDetailsComp from 'request-details-comp'
         import AccordionComp from 'accordion-comp'
+        import RequestPreviewComp from 'request-preview-comp'
         import config from "main-config"
+        import {requestExamples} from "./js/request-examples.js"
 
         createApp({
             setup: function () {
@@ -48,7 +50,7 @@
                 app.updateProfile(config.profiles[0]);
                 app.resetRequestChanged();
                 app.startPeriodicUpdate();
-                return app
+                return {...app, requestExamples}
             },
             components: {
                 AccordionComp,
@@ -57,7 +59,8 @@
                 ErrorAlertComp,
                 SuccessAlertComp,
                 LoginOptionsComp,
-                RequestDetailsComp
+                RequestDetailsComp,
+                RequestPreviewComp,
             }
         }).mount('#app');
     </script>
@@ -74,6 +77,15 @@
     </title-comp>
 
     <div class="row mb-3">
+        <div class="col-md-6 px-0 mb-2">
+            <select class="form-select form-select-sm" aria-label="Load an example request"
+                    @change="$event.target.value && loadExample(requestExamples[$event.target.value]); $event.target.value = ''">
+                <option value="">Load an example request…</option>
+                <option v-for="(example, index) in requestExamples" :key="index" :value="index" :title="example.description">
+                    {{ example.label }}
+                </option>
+            </select>
+        </div>
         <ul class="nav nav-tabs">
             <li v-for="item in config.profiles"
                 :key="item.label"
@@ -91,13 +103,21 @@
                 @update-selected-wrpac="updateSelectedWrpac"
                 @update-selected-wrprc="updateSelectedWrprc"
                 @update-attribute="updateAttribute"
+                @update-extra-claims="updateExtraClaims"
+                @update-sets="updateSets"
+                @update-credential-options="updateCredentialOptions"
                 @add-credential="addCredential"
                 @remove-credential="removeCredential"
-                @update-dcql-query="updateDcqlQuery"
                 @generate-qr-code="generateQrCode"
             ></request-details-comp>
         </div>
     </div>
+
+    <accordion-comp title="Request Preview">
+        <request-preview-comp :request="reqSelection"
+                              @update-dcql-query="updateDcqlQuery"
+                              @reset-dcql-query="resetDcqlQuery"></request-preview-comp>
+    </accordion-comp>
 
     <error-alert-comp :error="error"></error-alert-comp>
 

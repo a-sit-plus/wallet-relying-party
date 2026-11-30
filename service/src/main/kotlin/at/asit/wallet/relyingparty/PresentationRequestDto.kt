@@ -29,14 +29,17 @@ data class PresentationRequestDto(
     val sets: List<CredentialSetDto> = listOf(),
 ) {
     /**
-     * The typed request, which VC-K builds the DCQL query and the ISO `DeviceRequest` from. Fails for credentials
-     * sharing an ID, for a set referencing an unknown credential, and for a credential that no set requests.
+     * The typed request, which VC-K builds the DCQL query and the ISO `DeviceRequest` from, with the trusted
+     * authorities of each credential resolved by [authorities]. Fails for credentials sharing an ID, for a set
+     * referencing an unknown credential, for a credential that no set requests, and for an unknown authority.
      */
-    suspend fun toRequestedPresentation(): RequestedPresentation {
+    suspend fun toRequestedPresentation(
+        authorities: IssuerAuthorityResolver = IssuerAuthorityResolver.None,
+    ): RequestedPresentation {
         require(credentials.isNotEmpty()) { "At least one credential is required" }
         val sharedIds = credentials.groupBy { it.id }.filterValues { it.size > 1 }.keys
         require(sharedIds.isEmpty()) { "Credentials share the IDs $sharedIds" }
-        val requested = credentials.map { it.toRequestedCredential() }
+        val requested = credentials.map { it.toRequestedCredential(authorities) }
         if (sets.isEmpty()) return RequestedPresentation.allOf(*requested.toTypedArray())
 
         val byId = requested.associateBy { it.id }
@@ -70,7 +73,15 @@ sealed interface CredentialDto {
     /** Whether several credentials may be presented, see [RequestedCredential.multiple]. */
     val multiple: Boolean
 
-    suspend fun toRequestedCredential(): RequestedCredential
+    /**
+     * IDs of the [IssuerAuthority]s that certify the accepted issuers, or none to accept any issuer, see
+     * [RequestedCredential.trustedAuthorities].
+     */
+    val trustedAuthorities: List<String>
+
+    suspend fun toRequestedCredential(
+        authorities: IssuerAuthorityResolver = IssuerAuthorityResolver.None,
+    ): RequestedCredential
 
     /** An SD-JWT VC; the paths of its claims start at the root of the processed payload. */
     @Serializable
@@ -80,13 +91,15 @@ sealed interface CredentialDto {
         val vct: String,
         val claims: JsonClaimsDto? = null,
         override val multiple: Boolean = false,
+        override val trustedAuthorities: List<String> = listOf(),
     ) : CredentialDto {
-        override suspend fun toRequestedCredential() = RequestedCredential.SdJwt(
+        override suspend fun toRequestedCredential(authorities: IssuerAuthorityResolver) = RequestedCredential.SdJwt(
             vct = vct,
             claims = claims?.toClaimSelection()
                 ?: ClaimSelection.All(mandatoryClaimPaths(vct, CredentialRepresentation.SD_JWT).toJsonClaims()),
             id = id,
             multiple = multiple,
+            trustedAuthorities = authorities.resolve(trustedAuthorities),
         )
     }
 
@@ -98,13 +111,15 @@ sealed interface CredentialDto {
         val type: String,
         val claims: JsonClaimsDto? = null,
         override val multiple: Boolean = false,
+        override val trustedAuthorities: List<String> = listOf(),
     ) : CredentialDto {
-        override suspend fun toRequestedCredential() = RequestedCredential.VcJwt(
+        override suspend fun toRequestedCredential(authorities: IssuerAuthorityResolver) = RequestedCredential.VcJwt(
             type = type,
             claims = claims?.toClaimSelection()
                 ?: ClaimSelection.All(mandatoryClaimPaths(type, CredentialRepresentation.PLAIN_JWT).toJsonClaims()),
             id = id,
             multiple = multiple,
+            trustedAuthorities = authorities.resolve(trustedAuthorities),
         )
     }
 
@@ -118,8 +133,9 @@ sealed interface CredentialDto {
         /** The requested data elements the verifier intends to retain, see [RequestedCredential.Mdoc.intentToRetain]. */
         val intentToRetain: List<MdocElement> = listOf(),
         override val multiple: Boolean = false,
+        override val trustedAuthorities: List<String> = listOf(),
     ) : CredentialDto {
-        override suspend fun toRequestedCredential() = RequestedCredential.Mdoc(
+        override suspend fun toRequestedCredential(authorities: IssuerAuthorityResolver) = RequestedCredential.Mdoc(
             docType = docType,
             claims = claims?.toClaimSelection()
                 ?: ClaimSelection.All(
@@ -129,6 +145,7 @@ sealed interface CredentialDto {
             intentToRetain = intentToRetain.toMdocClaims(),
             id = id,
             multiple = multiple,
+            trustedAuthorities = authorities.resolve(trustedAuthorities),
         )
     }
 }
