@@ -1,17 +1,22 @@
 package at.asit.wallet.relyingparty
 
 import at.asitplus.data.NonEmptyList.Companion.nonEmptyListOf
-import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment
+import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment.IndexSegment
+import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment.NameSegment
+import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment.NullSegment
 import at.asitplus.openid.dcql.DCQLCredentialQueryIdentifier
 import at.asitplus.openid.dcql.DCQLCredentialQueryList
 import at.asitplus.openid.dcql.DCQLJwtVcCredentialMetadataAndValidityConstraints
 import at.asitplus.openid.dcql.DCQLJwtVcCredentialQuery
 import at.asitplus.openid.dcql.DCQLQuery
+import at.asitplus.wallet.lib.ClaimSelection
+import at.asitplus.wallet.lib.RequestedCredential
 import at.asitplus.wallet.lib.data.ConstantIndex
+import at.asitplus.wallet.lib.data.MdocClaimReference
 import at.asitplus.wallet.lib.openid.CredentialPresentationRequestBuilder
 import com.benasher44.uuid.uuid4
 import io.kotest.assertions.throwables.shouldThrow
-import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -46,26 +51,68 @@ class TransactionRequestTest {
     }
 
     @Test
-    fun `address subfields are requested as nested claim paths`() = runTest {
+    fun `claims are requested by their claims path pointers`() = runTest {
         // No metadata registry is registered here, so resolution falls back to a generic SD-JWT scheme; this test only
-        // exercises how the user-selected attributes are turned into claim paths.
-        val dcqlQuery = CredentialPresentationRequestBuilder(
-            listOf(
-                TransactionRequestCredential(
-                    credentialType = "urn:eudi:pid:1",
-                    representation = ConstantIndex.CredentialRepresentation.SD_JWT.name,
-                    attributes = listOf("family_name", "address.street_address"),
-                )
-            ).map { it.toRequestOptionsCredential() }
-        ).toDCQLRequest().shouldNotBeNull().dcqlQuery
+        // exercises how the selected claims are turned into the claims of the DCQL query.
+        val paths = sdJwtQueryPaths(
+            """[["family_name"], ["address", "street_address"], ["nationalities", null], ["degrees", 0, "type"]]"""
+        )
 
-        val paths = dcqlQuery.credentials.first().claims.shouldNotBeNull().map { claim ->
-            claim.path.map { (it as DCQLClaimsPathPointerSegment.NameSegment).name }
-        }
-        paths shouldContain listOf("family_name")
-        // "address.street_address" must be requested as a nested path, not a literal dotted claim name
-        paths shouldContain listOf("address", "street_address")
+        paths shouldContainExactly listOf(
+            listOf(NameSegment("family_name")),
+            listOf(NameSegment("address"), NameSegment("street_address")),
+            listOf(NameSegment("nationalities"), NullSegment),
+            listOf(NameSegment("degrees"), IndexSegment(0u), NameSegment("type")),
+        )
     }
+
+    @Test
+    fun `a claim name with a dot is one name`() = runTest {
+        sdJwtQueryPaths("""[["address.street_address"]]""") shouldContainExactly listOf(
+            listOf(NameSegment("address.street_address")),
+        )
+    }
+
+    @Test
+    fun `mdoc data elements are requested in their name space`() = runTest {
+        val credential = Json.decodeFromString<TransactionRequestCredential>(
+            """{
+              "credentialType": "org.iso.18013.5.1.mDL",
+              "representation": "ISO_MDOC",
+              "attributes": [["org.iso.18013.5.1", "family_name"], ["org.iso.18013.5.1.aamva", "DHS_compliance"]]
+            }"""
+        )
+
+        val mdoc = credential.toRequestedCredential() as RequestedCredential.Mdoc
+        (mdoc.claims as ClaimSelection.All).required shouldContainExactly setOf(
+            MdocClaimReference("org.iso.18013.5.1", "family_name"),
+            MdocClaimReference("org.iso.18013.5.1.aamva", "DHS_compliance"),
+        )
+    }
+
+    @Test
+    fun `an mdoc data element without its name space is rejected`() = runTest {
+        val credential = Json.decodeFromString<TransactionRequestCredential>(
+            """{"credentialType": "org.iso.18013.5.1.mDL", "representation": "ISO_MDOC", "attributes": [["family_name"]]}"""
+        )
+
+        shouldThrow<IllegalArgumentException> { credential.toRequestedCredential() }
+    }
+
+    @Test
+    fun `claims as dotted strings are rejected`() {
+        shouldThrow<SerializationException> {
+            Json.decodeFromString<TransactionRequestCredential>(
+                """{"credentialType": "urn:eudi:pid:1", "representation": "SD_JWT", "attributes": ["address.street_address"]}"""
+            )
+        }
+    }
+
+    private suspend fun sdJwtQueryPaths(attributes: String) = CredentialPresentationRequestBuilder(
+        Json.decodeFromString<TransactionRequestCredential>(
+            """{"credentialType": "urn:eudi:pid:1", "representation": "SD_JWT", "attributes": $attributes}"""
+        ).toRequestedCredential()
+    ).toDCQLRequest().dcqlQuery.credentials.first().claims.shouldNotBeNull().map { it.path.toList() }
 
     @Test
     fun deserializationWorks() {

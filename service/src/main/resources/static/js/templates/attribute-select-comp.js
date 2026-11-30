@@ -1,3 +1,5 @@
+import {formatPath, pathKey} from '../claim-paths.js'
+
 export default {
     props: {
         credential: {}
@@ -9,86 +11,75 @@ export default {
         // ISO mdoc elements are always individually disclosable; SD-JWT claims only when the scheme marks them
         // as selectively disclosable (sd). Everything else is presented all-or-nothing (the v-else branch).
         selectable() {
-            return this.credential.representation?.value === 'ISO_MDOC' || this.credential.sd === true
+            return this.isMdoc || this.credential.sd === true
         },
-        // Groups flat, dot-notated attributes (e.g. "address.street_address") into a tree:
-        // the attribute named like the prefix (e.g. "address") becomes the parent node,
-        // dotted attributes become its children, labelled by their leaf name only.
-        attributeTree() {
+        isMdoc() {
+            return this.credential.representation?.value === 'ISO_MDOC'
+        },
+        // The claims depth-first, each under the claim it is nested in (its parent path, as the type metadata
+        // structure it, e.g. ["address", "street_address"] under ["address"]), with its nesting depth.
+        rows() {
             const items = this.credential.attributes || []
-            const prefixes = new Set(
-                items.filter(item => item.value.includes('.'))
-                    .map(item => item.value.split('.')[0])
-            )
-            const tree = []
-            const groups = new Map()
+            const children = new Map()
+            const roots = []
+            const known = new Set(items.map(item => pathKey(item.path)))
             for (const item of items) {
-                const dotIndex = item.value.indexOf('.')
-                if (dotIndex < 0) {
-                    const node = { item: item, label: item.label, children: [] }
-                    if (prefixes.has(item.value)) {
-                        groups.set(item.value, node)
-                    }
-                    tree.push(node)
+                const parentKey = item.parent ? pathKey(item.parent) : null
+                if (parentKey && known.has(parentKey)) {
+                    if (!children.has(parentKey)) children.set(parentKey, [])
+                    children.get(parentKey).push(item)
                 } else {
-                    const prefix = item.value.slice(0, dotIndex)
-                    let node = groups.get(prefix)
-                    if (!node) {
-                        // dotted attribute without a parent entry: render a plain group header
-                        node = { item: null, label: prefix, children: [] }
-                        groups.set(prefix, node)
-                        tree.push(node)
-                    }
-                    node.children.push({ item: item, label: item.value.slice(dotIndex + 1) })
+                    roots.push(item)
                 }
             }
-            return tree
+            const rows = []
+            const visit = (item, depth) => {
+                rows.push({item, depth})
+                for (const child of children.get(pathKey(item.path)) || []) visit(child, depth + 1)
+            }
+            roots.forEach(item => visit(item, 0))
+            return rows
+        }
+    },
+    methods: {
+        key(item) {
+            return this.credential.uid + '-' + pathKey(item.path)
+        },
+        // The path below its parent, or for an mdoc the data element identifier, its name space being in the title
+        shownPath(item) {
+            if (this.isMdoc && item.path.length === 2) return item.path[1]
+            return formatPath(item.path.slice(item.parent ? item.parent.length : 0))
+        },
+        fullPath(item) {
+            return formatPath(item.path)
+        },
+        indent(depth) {
+            return {marginLeft: `${depth * 1.5}rem`}
         }
     },
     template: `
 <p v-if="credential.attributes.length == 0">Please select a Credential Type.</p>
 <template v-else-if="selectable">
-    <div v-for="node in attributeTree"
-         :key="credential.uid + '-' + node.label">
-        <div v-if="node.item" class="form-check">
-            <input class="attributes form-check-input"
-                   type="checkbox"
-                   :name="credential.uid + '-attributes'"
-                   :value="node.item.value"
-                   :checked="node.item.isSelected"
-                   @click="$emit('updateAttribute', node.item)">
-            <label class="form-check-label">
-                {{ node.item.label }} <span class="text-primary font-monospace">{{ node.item.value }}</span>
-            </label>
-        </div>
-        <div v-else class="form-check ps-0 fst-italic">
-            {{ node.label }}
-        </div>
-        <div v-if="node.children.length > 0" class="ms-4">
-            <div v-for="child in node.children"
-                 :key="credential.uid + '-' + child.item.value"
-                 class="form-check">
-                <input class="attributes form-check-input"
-                       type="checkbox"
-                       :name="credential.uid + '-attributes'"
-                       :value="child.item.value"
-                       :checked="child.item.isSelected"
-                       @click="$emit('updateAttribute', child.item)">
-                <label class="form-check-label">
-                    {{ child.label }} <span class="text-primary font-monospace">{{ child.item.value }}</span>
-                </label>
-            </div>
-        </div>
+    <div v-for="row in rows"
+         :key="key(row.item)"
+         :title="fullPath(row.item)"
+         :style="indent(row.depth)"
+         class="form-check">
+        <input class="attributes form-check-input"
+               type="checkbox"
+               :name="credential.uid + '-attributes'"
+               :checked="row.item.isSelected"
+               @click="$emit('updateAttribute', row.item)">
+        <label class="form-check-label">
+            {{ row.item.label }} <span class="text-primary font-monospace">{{ shownPath(row.item) }}</span>
+        </label>
     </div>
 </template>
 <div v-else>
     <p>For this credential, attributes can not be selectively disclosed.</p>
     <ul class="list-group list-group-flush">
-        <li class="list-group-item" v-for="node in attributeTree">
-            {{ node.label }} <span v-if="node.item" class="text-primary font-monospace">{{ node.item.value }}</span>
-            <ul v-if="node.children.length > 0" class="list-unstyled ms-4 mb-0">
-                <li v-for="child in node.children">{{ child.label }} <span class="text-primary font-monospace">{{ child.item.value }}</span></li>
-            </ul>
+        <li class="list-group-item" v-for="row in rows" :key="key(row.item)" :style="indent(row.depth)">
+            {{ row.item.label }} <span class="text-primary font-monospace">{{ shownPath(row.item) }}</span>
         </li>
     </ul>
 </div>

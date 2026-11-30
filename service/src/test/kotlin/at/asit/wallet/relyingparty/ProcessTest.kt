@@ -6,14 +6,14 @@ import at.asitplus.iso.IssuerSignedItem
 import at.asitplus.openid.AuthenticationRequestParameters
 import at.asitplus.openid.OidcUserInfoExtended
 import at.asitplus.openid.RequestParametersFrom
-import at.asitplus.openid.VerifierInfo
+import at.asitplus.openid.dcql.DCQLClaimsPathPointer
 import at.asitplus.signum.indispensable.CryptoPublicKey
 import at.asitplus.signum.indispensable.asn1.encodeToPEM
 import at.asitplus.signum.indispensable.cosef.io.coseCompliantSerializer
 import at.asitplus.signum.indispensable.josef.JwsCompact
 import at.asitplus.signum.indispensable.josef.io.joseCompliantSerializer
 import at.asitplus.signum.indispensable.pki.leaf
-import at.asitplus.wallet.lib.RequestOptionsCredential
+import at.asitplus.wallet.lib.RequestedCredential
 import at.asitplus.wallet.lib.agent.ClaimToBeIssued
 import at.asitplus.wallet.lib.agent.CredentialToBeIssued
 import at.asitplus.wallet.lib.agent.EphemeralKeyWithSelfSignedCert
@@ -125,7 +125,7 @@ class ProcessTest {
                     TransactionRequestCredential(
                         credentialType = AtomicAttribute2023.sdJwtType,
                         representation = ConstantIndex.CredentialRepresentation.SD_JWT.name,
-                        attributes = listOf(AtomicAttribute2023.CLAIM_GIVEN_NAME),
+                        attributes = listOf(DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)),
                     )
                 )
             )
@@ -140,8 +140,8 @@ class ProcessTest {
     @Test
     fun `transaction creation requires DCQL`() = runTest {
         val dcqlQuery = CredentialPresentationRequestBuilder(
-            RequestOptionsCredential(AtomicAttribute2023)
-        ).toDCQLRequest()!!.dcqlQuery
+            RequestedCredential.VcJwt(AtomicAttribute2023)
+        ).toDCQLRequest().dcqlQuery
 
         val missingDcql = mockMvc.post(Paths.Transaction.CreateUrl) {
             content = "{}"
@@ -211,16 +211,16 @@ class ProcessTest {
                 TransactionRequestCredential(
                     credentialType = AtomicAttribute2023.sdJwtType,
                     representation = ConstantIndex.CredentialRepresentation.SD_JWT.name,
-                    attributes = listOf(AtomicAttribute2023.CLAIM_GIVEN_NAME),
+                    attributes = listOf(DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)),
                 )
             ).map {
-                it.toRequestOptionsCredential()
+                it.toRequestedCredential()
             }
         )
         val transactionResult = mockMvc.post("/transaction/create") {
             content = Json.encodeToString(
                 TransactionRequest(
-                    dcqlQuery = requestBuilder.toDCQLRequest()!!.dcqlQuery,
+                    dcqlQuery = requestBuilder.toDCQLRequest().dcqlQuery,
                 )
             )
             contentType = MediaType.APPLICATION_JSON
@@ -361,8 +361,8 @@ class ProcessTest {
     @Test
     fun `transaction creation rejects malformed Android app origin`() = runTest {
         val dcqlQuery = CredentialPresentationRequestBuilder(
-            RequestOptionsCredential(AtomicAttribute2023)
-        ).toDCQLRequest()!!.dcqlQuery
+            RequestedCredential.VcJwt(AtomicAttribute2023)
+        ).toDCQLRequest().dcqlQuery
         val result = mockMvc.post("/transaction/create") {
             content = Json.encodeToString(
                 TransactionRequest(dcqlQuery = dcqlQuery, dcApiOrigin = "https://attacker.example")
@@ -578,14 +578,18 @@ class ProcessTest {
                     credentialType = if (representation == ConstantIndex.CredentialRepresentation.ISO_MDOC)
                         AtomicAttribute2023.isoDocType else AtomicAttribute2023.sdJwtType,
                     representation = representation.name,
-                    attributes = listOf(AtomicAttribute2023.CLAIM_GIVEN_NAME),
+                    attributes = listOf(
+                        if (representation == ConstantIndex.CredentialRepresentation.ISO_MDOC)
+                            DCQLClaimsPathPointer(AtomicAttribute2023.isoNamespace, AtomicAttribute2023.CLAIM_GIVEN_NAME)
+                        else DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)
+                    ),
                 )
-            ).map { it.toRequestOptionsCredential() }
+            ).map { it.toRequestedCredential() }
         )
         val result = mockMvc.post("/transaction/create") {
             content = Json.encodeToString(
                 TransactionRequest(
-                    dcqlQuery = requestBuilder.toDCQLRequest()!!.dcqlQuery,
+                    dcqlQuery = requestBuilder.toDCQLRequest().dcqlQuery,
                     dcApiOrigin = dcApiOrigin,
                     selectedWrpacId = selectedWrpacId,
                     selectedWrprcId = selectedWrprcId,

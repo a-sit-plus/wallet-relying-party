@@ -1,4 +1,5 @@
 import {createApp, ref, watch, computed, nextTick} from 'vue'
+import {pathKey} from './claim-paths.js'
 
 // --- STATIC --------------------------------------------------------
 
@@ -73,7 +74,8 @@ const createBasicSetup = function (config, options = {}) {
             return {
                 credentialType: credential.schemeType.value,
                 representation: credential.representation.value,
-                attributes: credential.attributes.filter(x => x.isSelected).map(x => x.value),
+                // claims path pointers, e.g. ["address", "street_address"] or [namespace, dataElementIdentifier]
+                attributes: credential.attributes.filter(x => x.isSelected).map(x => x.path),
             }
         })
 
@@ -209,11 +211,11 @@ const createBasicSetup = function (config, options = {}) {
             let attrs = []
             if (schemeType) {
                 // find attributes that are marked as isSelected in profile
-                const selected = credential.attributes.filter(x => x.isSelected).map(x => x.value)
+                const selected = new Set(credential.attributes.filter(x => x.isSelected).map(x => pathKey(x.path)))
 
                 // copy all attributes from config for this credential type, and mark some as isSelected;
                 // copies keep the selection per credential when the same type is requested twice
-                attrs = schemeType.attributes.map(attr => ({...attr, isSelected: selected.includes(attr.value)}))
+                attrs = schemeType.attributes.map(attr => ({...attr, isSelected: selected.has(pathKey(attr.path))}))
             }
 
             credentials.push({

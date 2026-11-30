@@ -27,9 +27,16 @@ export default {
             return schemeFor(credential)?.label || credential.credentialType || 'Credential'
         }
 
-        // Translated claim description, falling back to the raw claim key.
+        // Translated claim description, falling back to the raw claim key: a key of the shown claims is a top-level
+        // claim, or a data element of an mdoc, whose claims are shown without their name spaces.
         function claimLabel(credential, key) {
-            return schemeFor(credential)?.attributes?.find(a => a.value === key)?.label || key
+            const isTopLevel = path => path.length === 1 || (path.length === 2 && isMdoc(credential))
+            return schemeFor(credential)?.attributes
+                ?.find(a => isTopLevel(a.path) && a.path[a.path.length - 1] === key)?.label || key
+        }
+
+        function isMdoc(credential) {
+            return schemeFor(credential)?.validRepresentations?.includes('ISO_MDOC') === true
         }
 
         // The claims of an accepted credential; a rejected one has none.

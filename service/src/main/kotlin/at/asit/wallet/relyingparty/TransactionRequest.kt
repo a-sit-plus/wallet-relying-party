@@ -1,15 +1,13 @@
 package at.asit.wallet.relyingparty
 
-import at.asitplus.openid.OpenId4VciClaimsPathPointerSegment
-import at.asitplus.openid.OpenId4VciClaimsPathPointerSegmentIndex
-import at.asitplus.openid.OpenId4VciClaimsPathPointerSegmentString
 import at.asitplus.openid.dcql.DCQLClaimsPathPointer
-import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment
 import at.asitplus.openid.dcql.DCQLQuery
-import at.asitplus.wallet.lib.RequestOptionsCredential
+import at.asitplus.wallet.lib.ClaimSelection
+import at.asitplus.wallet.lib.RequestedCredential
 import at.asitplus.wallet.lib.data.AttributeIndex
 import at.asitplus.wallet.lib.data.ConstantIndex.CredentialRepresentation
 import at.asitplus.wallet.lib.data.CredentialScheme
+import at.asitplus.wallet.lib.data.JsonClaimReference
 import at.asitplus.wallet.lib.validation.requiredClaims
 import kotlinx.serialization.Serializable
 
@@ -26,23 +24,41 @@ data class TransactionRequest(
 data class TransactionRequestCredential(
     val credentialType: String? = null,
     val representation: String? = null,
-    val attributes: List<String>? = null,
+    /**
+     * The claims to request, as claims path pointers (OpenID4VP 1.0, 7.1): of an SD-JWT VC from the root of its
+     * payload, e.g. `["address", "street_address"]`, of a VC-JWT from the root of the VC, e.g.
+     * `["credentialSubject", "given_name"]`, and of an ISO mdoc as `[namespace, dataElementIdentifier]`.
+     * Without any, the mandatory claims of the credential type are requested.
+     */
+    val attributes: List<DCQLClaimsPathPointer>? = null,
 ) {
     val format
         get() = CredentialRepresentation.entries.firstOrNull { it.name == representation }
             ?: CredentialRepresentation.SD_JWT
 
-    suspend fun toRequestOptionsCredential(): RequestOptionsCredential {
+    /**
+     * The credential to request with every claim of [attributes], or, without any, the mandatory claims of the
+     * credential type: all known credentials are selectively disclosable (per their type metadata).
+     */
+    suspend fun toRequestedCredential(): RequestedCredential {
         val scheme = resolveCredentialType()
-        return RequestOptionsCredential(
-            credentialScheme = scheme,
-            representation = format,
-            optionalAttributePaths = null,
-            // All known credentials are selectively disclosable (per their type metadata), so request exactly what the
-            // user selected, or only the mandatory claims of the credential type if nothing is selected.
-            attributePaths = attributes?.ifEmpty { null }?.map { it.toClaimPath(format) }?.toSet()
-                ?: scheme.mandatoryClaimPaths(),
-        )
+        val paths = attributes?.ifEmpty { null }?.toSet() ?: scheme.mandatoryClaimPaths()
+        return when (format) {
+            CredentialRepresentation.ISO_MDOC -> RequestedCredential.Mdoc(
+                docType = requireNotNull(scheme.isoDocType) { "$identifier has no ISO docType" },
+                claims = ClaimSelection.All(paths.mapTo(linkedSetOf()) { it.toMdocClaimReference() }),
+            )
+
+            CredentialRepresentation.SD_JWT -> RequestedCredential.SdJwt(
+                vct = requireNotNull(scheme.sdJwtType) { "$identifier has no SD-JWT VC type" },
+                claims = ClaimSelection.All(paths.mapTo(linkedSetOf()) { JsonClaimReference(it) }),
+            )
+
+            CredentialRepresentation.PLAIN_JWT -> RequestedCredential.VcJwt(
+                type = requireNotNull(scheme.vcType) { "$identifier has no VC type" },
+                claims = ClaimSelection.All(paths.mapTo(linkedSetOf()) { JsonClaimReference(it) }),
+            )
+        }
     }
 
     // EU PID (ISO) is the default credential when none is specified; its docType is the lookup identifier.
@@ -55,37 +71,16 @@ data class TransactionRequestCredential(
      * The claims the type metadata describe as `mandatory`, e.g. `family_name`, `given_name`, `birthdate`, and
      * `nationalities` of the PID, without those required only within an optional claim, and without those within
      * another mandatory claim (`issuing_authority.id` within `issuing_authority`), which are requested with it.
-     * `null`, i.e. no restrictions, for a type without mandatory claims.
+     * None, i.e. no selectively disclosable claims, for a type without mandatory claims.
      */
-    private fun CredentialScheme.mandatoryClaimPaths(): Set<DCQLClaimsPathPointer>? {
+    private fun CredentialScheme.mandatoryClaimPaths(): Set<DCQLClaimsPathPointer> {
         val paths = requiredClaims(identifier, format).claims
             .filter { it.condition == null }
             .map { it.path.toList() }
         return paths
             .filterNot { path -> paths.any { it.size < path.size && path.take(it.size) == it } }
-            .map { it.toDCQLClaimsPathPointer() }
-            .toSet()
-            .ifEmpty { null }
+            .mapTo(linkedSetOf()) { it.toDCQLClaimsPathPointer() }
     }
-
-    private fun List<OpenId4VciClaimsPathPointerSegment?>.toDCQLClaimsPathPointer() = DCQLClaimsPathPointer(
-        *map {
-            when (it) {
-                is OpenId4VciClaimsPathPointerSegmentString -> DCQLClaimsPathPointerSegment.NameSegment(it.string)
-                is OpenId4VciClaimsPathPointerSegmentIndex -> DCQLClaimsPathPointerSegment.IndexSegment(it.uint)
-                null -> DCQLClaimsPathPointerSegment.NullSegment
-            }
-        }.toTypedArray()
-    )
-
-    private fun String.toClaimPath(representation: CredentialRepresentation): DCQLClaimsPathPointer =
-        when (representation) {
-            // ISO mdoc data element identifiers are literal names;
-            // single-segment paths are prefixed with the scheme's isoNamespace by VC-K
-            CredentialRepresentation.ISO_MDOC -> DCQLClaimsPathPointer(this)
-            // JSON-based credentials use dots as nested-claim shorthand, e.g. "address.formatted"
-            else -> split(".").let { DCQLClaimsPathPointer(it.first(), *it.drop(1).toTypedArray()) }
-        }
 }
 
 @Serializable

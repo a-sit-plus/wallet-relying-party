@@ -74,13 +74,12 @@ class ApiController(
     @ResponseBody
     suspend fun buildCredentialQueries(
         @RequestBody credentials: List<TransactionRequestCredential>,
-    ): ResponseEntity<TransactionRequestQueries> = CredentialPresentationRequestBuilder(
-        credentials.map { it.toRequestOptionsCredential() }
-    ).let {
+    ): ResponseEntity<TransactionRequestQueries> {
         val dcqlQuery = catching {
-            it.toDCQLRequest()?.dcqlQuery
+            CredentialPresentationRequestBuilder(credentials.map { it.toRequestedCredential() })
+                .toDCQLRequest().dcqlQuery
         }
-        ResponseEntity.ok(
+        return ResponseEntity.ok(
             TransactionRequestQueries(
                 dcqlQuery = dcqlQuery.getOrNull(),
                 dcqlQueryError = dcqlQuery.exceptionOrNull()?.message,
