@@ -16,6 +16,7 @@ Version 10.0.0 (unreleased):
  - UI: Request optional claims of a credential, presented only if it contains them all, or alternative claims, of which the first option it satisfies is presented, besides the checked claims
  - UI: Request sets of credentials, each required or optional, with options of credentials to present together, and a purpose of the set for ISO 18013-7 Annex C
  - UI: Preview the DCQL query and the decoded ISO DeviceRequest of the custom request, or why a protocol can not express it, and request an edited DCQL query as is
+ - UI: Set the ID of a requested credential, accept several credentials of its type (`multiple`), and the data elements of an mdoc the verifier intends to retain, under "Advanced" of each credential
 
 Version 9.0.0:
  - Update to VC-K 9.0.0

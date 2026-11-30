@@ -1,5 +1,6 @@
 import {createApp, ref, watch, computed, nextTick} from 'vue'
 import {pathKey} from './claim-paths.js'
+import {FORMATS, credentialIds, requestedCredentials} from './credential-ids.js'
 
 // --- STATIC --------------------------------------------------------
 
@@ -16,20 +17,6 @@ const URLs = {
 
 // identifies a requested credential in the form (keys, radio groups), as scheme labels are not unique
 let nextCredentialUid = 0
-
-// The DCQL format of each presentation type (OpenID4VP 1.0, B), and the member naming its credential type
-const FORMATS = {
-    SD_JWT: {format: 'dc+sd-jwt', typeMember: 'vct'},
-    ISO_MDOC: {format: 'mso_mdoc', typeMember: 'docType'},
-    PLAIN_JWT: {format: 'jwt_vc_json', typeMember: 'type'},
-}
-
-// An ID of a DCQL Credential Query (OpenID4VP 1.0, 6.1) for a credential type: its last name that is not a version,
-// e.g. "pid" for urn:eudi:pid:1 and eu.europa.ec.eudi.pid.1, or "mDL" for org.iso.18013.5.1.mDL
-function credentialIdBase(identifier) {
-    const names = String(identifier || '').split(/[:.]/).filter(name => name && !/^\d+$/.test(name))
-    return (names.pop() || 'credential').replace(/[^A-Za-z0-9_-]/g, '_')
-}
 
 // The claims of a credential (JsonClaimsDto or MdocClaimsDto): the checked ones are required, with the optional
 // claims if the credential contains them all, or with the first option of alternative claims it satisfies. Without any,
@@ -49,19 +36,6 @@ function claimsOf(credential) {
 
 // The controller of the purposes of use cases ISO/IEC DIS 18013-5:2026, 10.2.5 defines, e.g. 3 for age verification
 const ISO_PURPOSE_CONTROLLER = 'org.iso.jtc1.sc17'
-
-// The ID of each credential: the one it has (e.g. of a test case), or one derived from its type, unique in the request
-function credentialIds(credentials) {
-    const used = new Set(credentials.map(credential => credential.id).filter(Boolean))
-    return credentials.map(credential => {
-        if (credential.id) return credential.id
-        const base = credentialIdBase(credential.schemeType?.value)
-        let id = base
-        for (let n = 2; used.has(id); n++) id = `${base}_${n}`
-        used.add(id)
-        return id
-    })
-}
 
 function normalizeCertificateItems(items) {
     if (!Array.isArray(items)) return []
@@ -130,8 +104,7 @@ const createBasicSetup = function (config, options = {}) {
     // with its claims as claims path pointers, e.g. ["address", "street_address"] or [namespace, element], see
     // claimsOf, and the sets of alternative combinations of them, or none to require every credential.
     function createPresentationRequest() {
-        const credentials = reqSelection.value.credentials
-            .filter(credential => credential.schemeType?.value && FORMATS[credential.representation?.value])
+        const credentials = requestedCredentials(reqSelection.value.credentials)
         const ids = credentialIds(credentials)
         const idByUid = new Map(credentials.map((credential, index) => [credential.uid, ids[index]]))
         const sets = (reqSelection.value.sets || []).map(set => ({
@@ -144,11 +117,19 @@ const createBasicSetup = function (config, options = {}) {
             credentials: credentials.map((credential, index) => {
                 const {format, typeMember} = FORMATS[credential.representation.value]
                 const claims = claimsOf(credential)
+                const retained = credential.representation.value === 'ISO_MDOC'
+                    ? (credential.intentToRetain || [])
+                        .map(key => credential.attributes.find(attr => pathKey(attr.path) === key))
+                        .filter(attr => attr?.isSelected)
+                        .map(attr => attr.path)
+                    : []
                 return {
                     format,
                     id: ids[index],
                     [typeMember]: credential.schemeType.value,
                     ...(claims ? {claims} : {}),
+                    ...(credential.multiple ? {multiple: true} : {}),
+                    ...(retained.length ? {intentToRetain: retained} : {}),
                 }
             }),
         }
@@ -329,6 +310,7 @@ const createBasicSetup = function (config, options = {}) {
         credential.schemeType = schemeType
         credential.attributes = schemeType.attributes.map(attr => ({...attr}))
         credential.extraClaims = null
+        credential.intentToRetain = []
         credential.validRepresentations = schemeType.validRepresentations
         credential.sd = schemeType.sd
         // pre-select the first valid representation if none is selected or the current one is not supported
@@ -371,6 +353,14 @@ const createBasicSetup = function (config, options = {}) {
                     : {...extraClaims, options: extraClaims.options.map(option => option.filter(it => it !== key))}
             }
         }
+        handleRequestChanged()
+    }
+
+    // The ID of a credential's query (null to derive it), whether several credentials may be presented, and for an
+    // mdoc the keys of the data elements to retain
+    async function updateCredentialOptions(credential, changes) {
+        console.log('updateCredentialOptions', changes)
+        Object.assign(credential, changes)
         handleRequestChanged()
     }
 
@@ -823,6 +813,7 @@ const createBasicSetup = function (config, options = {}) {
         updateAttribute,
         updateExtraClaims,
         updateSets,
+        updateCredentialOptions,
         generateQrCode,
         startPeriodicUpdate,
         resetRequestChanged,

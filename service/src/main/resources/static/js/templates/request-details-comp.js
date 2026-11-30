@@ -1,5 +1,6 @@
 import AttributeSelectComp from './attribute-select-comp.js'
 import CredentialSetsComp from './credential-sets-comp.js'
+import CredentialOptionsComp from './credential-options-comp.js'
 import { decodeCoseSign1Payload } from '../cbor.js'
 
 export default {
@@ -18,6 +19,7 @@ export default {
     components: {
         'attribute-select-comp': AttributeSelectComp,
         'credential-sets-comp': CredentialSetsComp,
+        'credential-options-comp': CredentialOptionsComp,
     },
     emits: [
         'updateSchemeType',
@@ -27,6 +29,7 @@ export default {
         'updateAttribute',
         'updateExtraClaims',
         'updateSets',
+        'updateCredentialOptions',
         'addCredential',
         'removeCredential',
         'generateQrCode'
@@ -279,6 +282,9 @@ export default {
                 </div>
             </div>
         </fieldset>
+        <credential-options-comp v-if="credential.schemeType" :credential="credential" :request="request"
+                                 @update-credential-options="(credential, changes) => $emit('updateCredentialOptions', credential, changes)">
+        </credential-options-comp>
     </div>
 
     <div :class="singleColumn ? '' : 'col-lg-5'">
