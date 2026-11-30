@@ -14,6 +14,22 @@ data class ApiItem(
     val credentials: Collection<ApiItemCredential>,
     /** Every check of the validation of the response of the wallet, `null` if it carried no presentation. */
     val validation: ValidationNodeView? = null,
+    /** The credential sets of the request, with the option the response satisfies, `null` if it had none. */
+    val credentialSets: List<ApiItemCredentialSet>? = null,
+)
+
+/**
+ * A credential set of the request (OpenID4VP 1.0, 6.2, ISO/IEC DIS 18013-5:2026, 10.2.5), its [options] by the IDs of
+ * their credential queries, with the first option all credentials of which are accepted, if any.
+ */
+@Serializable
+data class ApiItemCredentialSet(
+    val required: Boolean,
+    /** Purpose codes of the set by the ID of the entity that defines them, sent over ISO only. */
+    val purposeHints: Map<String, Int> = mapOf(),
+    val options: List<List<String>>,
+    /** The index of the first option of [options] whose credentials are all accepted, `null` if there is none. */
+    val satisfiedOption: Int? = null,
 )
 
 /**

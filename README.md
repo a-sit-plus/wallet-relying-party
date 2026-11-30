@@ -136,7 +136,7 @@ Important endpoints:
 | `POST /transaction/result/{id}` | Receives wallet responses and validates them with VC-K. |
 | `POST /utilities/buildCredentialQueries` | Builds the requests of a typed presentation: requested credentials of a DCQL `format`, each with an `id`, its claims as claims path pointers (all of them, `ifAvailable`, or `alternatives`), `multiple`, `trustedAuthorities`, and for mdocs `intentToRetain`, and `sets` of alternative combinations of credentials with ISO `purposeHints`. Returns the DCQL query and the ISO `DeviceRequest` (hex-encoded CBOR), or why either can not be built. |
 | `GET /api/items` | Returns validated presentation results stored by the demo. |
-| `GET /api/single/{id}` | Returns one validated presentation result, with its validation report. |
+| `GET /api/single/{id}` | Returns one validated presentation result, with its validation report, and the credential sets of the request (`credentialSets`), each with the option the accepted presentations satisfy. |
 | `GET /api/trust/issuer-authorities` | Lists the certificate authorities among the issuance anchors this service trusts per credential type (Lists of Trusted Entities and A-SIT root), each with its subject key identifier as `id`, the `subject` as its country, organization, and common name, and the `credentialTypes` it certifies issuers of. A typed presentation names them in `trustedAuthorities` to accept only credentials of issuers they certified (DCQL `trusted_authorities` of type `aki`, ISO `issuerIdentifiers`). |
 | `GET /api/wrp/certs/access` | Lists the configured access certificates (WRPAC) to select from. |
 | `GET /api/wrp/certs/registrations` | Lists the configured registration certificates (WRPRC) to select from. |
