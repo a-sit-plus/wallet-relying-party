@@ -1,10 +1,10 @@
 package at.asit.wallet.relyingparty
 
-import at.asitplus.wallet.lib.data.ConstantIndex.CredentialRepresentation.ISO_MDOC
+import at.asitplus.openid.dcql.DCQLClaimsPathPointer
+import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment.NameSegment
 import at.asitplus.wallet.lib.ktor.openid.RemoteCredentialMetadataRegistry
 import at.asitplus.wallet.sdjwt.SdJwtTypeMetadata
 import at.asitplus.wallet.sdjwt.SdJwtTypeMetadataClaimInformation
-import at.asitplus.wallet.sdjwt.SdJwtTypeMetadataClaimInformationPathSegmentName
 import at.asitplus.wallet.sdjwt.SelectiveDisclosureConstraints.NEVER
 import io.github.aakira.napier.Napier
 import kotlinx.coroutines.async
@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController
 /**
  * Serves the verifier UI's credential/attribute picker as an ES module, generated from the SD-JWT Type Metadata
  * documents (see [CredentialCatalog]) instead of a hand-maintained static file. Served at the same path the
- * `importmap` already points to, so the frontend is unchanged.
+ * `importmap` already points to. Claims are listed by their claims path pointers, never by names joined with dots.
  */
 @RestController
 class LoginConfigController(
@@ -43,27 +43,37 @@ class LoginConfigController(
         return "export default ${json.encodeToString(LoginConfig(schemeTypes))};"
     }
 
-    private fun CredentialCatalog.Entry.toUiSchemeType(metadata: SdJwtTypeMetadata) = UiSchemeType(
-        label = metadata.display?.firstEnglishOrFirst { it.locale.string }?.name ?: metadata.name ?: vct,
-        value = identifier,
-        sd = metadata.claims?.none { it.selectiveDisclosureConstraints == NEVER } ?: true,
-        validRepresentations = listOf(representation.name),
-        attributes = metadata.claims?.mapNotNull { it.toUiAttribute(isIso = representation == ISO_MDOC) }
-            ?: emptyList(),
-    )
+    private fun CredentialCatalog.Entry.toUiSchemeType(metadata: SdJwtTypeMetadata): UiSchemeType {
+        val attributes = metadata.claims?.map { it.toUiAttribute() } ?: emptyList()
+        return UiSchemeType(
+            label = metadata.display?.firstEnglishOrFirst { it.locale.string }?.name ?: metadata.name ?: vct,
+            value = identifier,
+            sd = metadata.claims?.none { it.selectiveDisclosureConstraints == NEVER } ?: true,
+            validRepresentations = listOf(representation.name),
+            attributes = attributes.map { attribute ->
+                attribute.copy(parent = attributes.map { it.path }.parentOf(attribute.path))
+            },
+        )
+    }
 
-    private fun SdJwtTypeMetadataClaimInformation.toUiAttribute(isIso: Boolean): UiAttribute? {
-        val names = path.filterIsInstance<SdJwtTypeMetadataClaimInformationPathSegmentName>().map { it.string }
-        val leaf = names.lastOrNull() ?: return null
-        // ISO mdoc element identifiers are the leaf name (the namespace prefix is added by VC-K); JSON credentials use
-        // the dotted path as nested-claim shorthand, e.g. "address.formatted".
+    /**
+     * The claim as the claims path pointer DCQL requests it with (OpenID4VP 1.0, 7.1), which for an ISO mdoc is
+     * `[namespace, dataElementIdentifier]` (ibid., B.2.4), as its type metadata lists it.
+     */
+    private fun SdJwtTypeMetadataClaimInformation.toUiAttribute(): UiAttribute {
+        val path = path.toList().toDCQLClaimsPathPointer()
         return UiAttribute(
-            label = display?.firstEnglishOrFirst { it.locale.string }?.label ?: leaf,
-            value = if (isIso) leaf else names.joinToString("."),
+            label = display?.firstEnglishOrFirst { it.locale.string }?.label
+                ?: (path.last() as? NameSegment)?.name ?: path.toString(),
+            path = path,
             isSelected = isMandatory == true,
         )
     }
 }
+
+/** The longest other path of this list that [path] is nested in, if any. */
+private fun List<DCQLClaimsPathPointer>.parentOf(path: DCQLClaimsPathPointer): DCQLClaimsPathPointer? =
+    filter { it.size < path.size && path.subList(0, it.size) == it.toList() }.maxByOrNull { it.size }
 
 private inline fun <T> Iterable<T>.firstEnglishOrFirst(locale: (T) -> String): T? =
     firstOrNull { locale(it).startsWith("en", ignoreCase = true) } ?: firstOrNull()
@@ -91,8 +101,17 @@ private data class UiSchemeType(
     val attributes: List<UiAttribute>,
 )
 
+/**
+ * A claim of a credential type: [path] is its claims path pointer, [parent] the path of the listed claim it is nested
+ * in, and [isSelected] whether it is requested by default, i.e. mandatory.
+ */
 @Serializable
-private data class UiAttribute(val label: String, val value: String, val isSelected: Boolean = false)
+private data class UiAttribute(
+    val label: String,
+    val path: DCQLClaimsPathPointer,
+    val parent: DCQLClaimsPathPointer? = null,
+    val isSelected: Boolean = false,
+)
 
 @Serializable
 private data class UiLabelValue(val label: String, val value: String)
@@ -105,5 +124,5 @@ private data class UiProfileCredential(
     val schemeType: String? = null,
     val representation: String? = null,
     val sd: Boolean = true,
-    val attributes: List<String> = emptyList(),
+    val attributes: List<UiAttribute> = emptyList(),
 )

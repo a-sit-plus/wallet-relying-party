@@ -26,6 +26,7 @@ import at.asitplus.wallet.lib.validation.TrustPolicy
 import at.asitplus.wallet.lib.validation.TrustValidation
 import at.asitplus.wallet.lib.validation.ValidationDecision
 import at.asitplus.wallet.lib.validation.ValidationReport
+import at.asitplus.wallet.lib.validation.ValidityPeriod
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -63,7 +64,7 @@ class ValidationReportViewTest {
     )
 
     private fun credentialChecks(
-        timeliness: TimelinessValidation = TimelinessValidation(Passed, details = null),
+        timeliness: TimelinessValidation = TimelinessValidation(Passed, validity = ValidityPeriod(null, null)),
         mechanism: StatusMechanismValidation = StatusMechanismValidation(statusList, token, Passed, TokenStatus.Valid),
     ) = CredentialChecks(
         parsing = Passed,
@@ -126,7 +127,9 @@ class ValidationReportViewTest {
 
     @Test
     fun `an expired credential is rejected by the strict policy, and tolerated by a relaxed one`() {
-        val checks = credentialChecks(timeliness = TimelinessValidation(Failed(expired), details = null))
+        val checks = credentialChecks(
+            timeliness = TimelinessValidation(Failed(expired), validity = ValidityPeriod(null, expired.notAfter)),
+        )
 
         val rejected = response(checks, strict).toView().children.single().children.single()
         assertEquals(ValidationDecision.REJECTED, rejected.decision)

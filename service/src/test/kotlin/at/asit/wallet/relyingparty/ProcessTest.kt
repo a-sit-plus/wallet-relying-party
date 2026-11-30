@@ -6,14 +6,14 @@ import at.asitplus.iso.IssuerSignedItem
 import at.asitplus.openid.AuthenticationRequestParameters
 import at.asitplus.openid.OidcUserInfoExtended
 import at.asitplus.openid.RequestParametersFrom
-import at.asitplus.openid.VerifierInfo
+import at.asitplus.openid.dcql.DCQLClaimsPathPointer
 import at.asitplus.signum.indispensable.CryptoPublicKey
 import at.asitplus.signum.indispensable.asn1.encodeToPEM
 import at.asitplus.signum.indispensable.cosef.io.coseCompliantSerializer
 import at.asitplus.signum.indispensable.josef.JwsCompact
 import at.asitplus.signum.indispensable.josef.io.joseCompliantSerializer
 import at.asitplus.signum.indispensable.pki.leaf
-import at.asitplus.wallet.lib.RequestOptionsCredential
+import at.asitplus.wallet.lib.RequestedCredential
 import at.asitplus.wallet.lib.agent.ClaimToBeIssued
 import at.asitplus.wallet.lib.agent.CredentialToBeIssued
 import at.asitplus.wallet.lib.agent.EphemeralKeyWithSelfSignedCert
@@ -31,6 +31,7 @@ import at.asitplus.wallet.lib.openid.AuthenticationResponseResult
 import at.asitplus.wallet.lib.openid.CredentialPresentationRequestBuilder
 import at.asitplus.wallet.lib.openid.IsoMdocDcapiResponseBuilder
 import at.asitplus.wallet.lib.openid.OpenId4VpSuccess
+import at.asitplus.wallet.lib.openid.RelyingPartyRegistrationCertificate
 import at.asitplus.wallet.lib.HttpExchange
 import at.asitplus.wallet.lib.HttpStep
 import at.asitplus.wallet.lib.ProtocolRequest
@@ -124,7 +125,7 @@ class ProcessTest {
                     TransactionRequestCredential(
                         credentialType = AtomicAttribute2023.sdJwtType,
                         representation = ConstantIndex.CredentialRepresentation.SD_JWT.name,
-                        attributes = listOf(AtomicAttribute2023.CLAIM_GIVEN_NAME),
+                        attributes = listOf(DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)),
                     )
                 )
             )
@@ -139,8 +140,8 @@ class ProcessTest {
     @Test
     fun `transaction creation requires DCQL`() = runTest {
         val dcqlQuery = CredentialPresentationRequestBuilder(
-            RequestOptionsCredential(AtomicAttribute2023)
-        ).toDCQLRequest()!!.dcqlQuery
+            RequestedCredential.VcJwt(AtomicAttribute2023)
+        ).toDCQLRequest().dcqlQuery
 
         val missingDcql = mockMvc.post(Paths.Transaction.CreateUrl) {
             content = "{}"
@@ -210,16 +211,16 @@ class ProcessTest {
                 TransactionRequestCredential(
                     credentialType = AtomicAttribute2023.sdJwtType,
                     representation = ConstantIndex.CredentialRepresentation.SD_JWT.name,
-                    attributes = listOf(AtomicAttribute2023.CLAIM_GIVEN_NAME),
+                    attributes = listOf(DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)),
                 )
             ).map {
-                it.toRequestOptionsCredential()
+                it.toRequestedCredential()
             }
         )
         val transactionResult = mockMvc.post("/transaction/create") {
             content = Json.encodeToString(
                 TransactionRequest(
-                    dcqlQuery = requestBuilder.toDCQLRequest()!!.dcqlQuery,
+                    dcqlQuery = requestBuilder.toDCQLRequest().dcqlQuery,
                 )
             )
             contentType = MediaType.APPLICATION_JSON
@@ -360,8 +361,8 @@ class ProcessTest {
     @Test
     fun `transaction creation rejects malformed Android app origin`() = runTest {
         val dcqlQuery = CredentialPresentationRequestBuilder(
-            RequestOptionsCredential(AtomicAttribute2023)
-        ).toDCQLRequest()!!.dcqlQuery
+            RequestedCredential.VcJwt(AtomicAttribute2023)
+        ).toDCQLRequest().dcqlQuery
         val result = mockMvc.post("/transaction/create") {
             content = Json.encodeToString(
                 TransactionRequest(dcqlQuery = dcqlQuery, dcApiOrigin = "https://attacker.example")
@@ -459,7 +460,8 @@ class ProcessTest {
         val openId4VpRequest = requests.filterIsInstance<DigitalCredentialGetRequest.OpenId4VpSigned>().single()
         val verifierInfo = openId4VpRequest.data.request
             .getPayload<AuthenticationRequestParameters>().getOrThrow().verifierInfo
-        assertEquals(VerifierInfo.Data.StringData(jwt), verifierInfo?.single()?.data)
+        // The JWT is sent base64url-encoded (ETSI TS 119 472-2 V1.3.1, OIDFVP-HAIP-COMMON-REQ-RO-16)
+        assertEquals(RelyingPartyRegistrationCertificate(jwt = jwt).verifierInfo?.data, verifierInfo?.single()?.data)
         requests.filterIsInstance<DigitalCredentialGetRequest.IsoMdoc>().single().data
             .deviceRequest.docRequests.forEach {
                 assertArrayEquals(euWrprc, it.itemsRequest.value.requestInfo?.euWrprc)
@@ -486,13 +488,9 @@ class ProcessTest {
         ).profiles.single()
 
         val requests = joseCompliantSerializer.decodeFromString<CredentialRequestOptions>(
-            dcApiBody(profile.id, "?oid4vpMode=SIGNED&isoMdoc=true&encrypt=true")
+            dcApiBody(profile.id, "?oid4vpMode=NONE&isoMdoc=true&encrypt=true")
         ).digital.requests
         val isoMdocRequest = requests.filterIsInstance<DigitalCredentialGetRequest.IsoMdoc>().single().data
-        val openId4VpRequest = requests.filterIsInstance<DigitalCredentialGetRequest.OpenId4VpSigned>().single()
-        val verifierInfo = openId4VpRequest.data.request
-            .getPayload<AuthenticationRequestParameters>().getOrThrow().verifierInfo
-        assertNull(verifierInfo, "A CWT is not sent in verifier_info")
         isoMdocRequest.deviceRequest.docRequests.forEach {
             assertArrayEquals(euWrprc, it.itemsRequest.value.requestInfo?.euWrprc)
         }
@@ -506,6 +504,52 @@ class ProcessTest {
         val reader = ReaderAuthenticationVerifier().authenticate(isoMdocRequest.deviceRequest, transcript).getOrThrow()
         assertTrue(reader.unauthenticatedDocRequests.isEmpty(), "Every document request is reader authenticated")
         assertEquals(wrpac.getCertificate(), reader.chains.single().leaf)
+    }
+
+    @Test
+    fun `DC API rejects offering a protocol the selected WRPRC has no encoding for`() = runTest {
+        val wrpac = EphemeralKeyWithSelfSignedCert()
+        val euWrprc = coseCompliantSerializer.encodeToByteArray(
+            SignCose<ByteArray>(wrpac)(null, null, byteArrayOf(1, 2, 3), ByteArraySerializer()).getOrThrow()
+        )
+        Mockito.`when`(wrpCertificateStore.accessCertificates).thenReturn(
+            mapOf(0 to AccessCertificateData("Selected", wrpac, listOf(wrpac.getCertificate()!!)))
+        )
+        Mockito.`when`(wrpCertificateStore.registrationCertificates).thenReturn(
+            mapOf(0 to RegistrationCertificateData("Selected", null, euWrprc))
+        )
+        val profile = createTransaction(
+            ConstantIndex.CredentialRepresentation.ISO_MDOC,
+            selectedWrpacId = 0,
+            selectedWrprcId = 0,
+            profileName = "EUDIW2026",
+        ).profiles.single()
+
+        val response = dcApiResult(profile.id, "?oid4vpMode=SIGNED&isoMdoc=true&encrypt=true").response
+        assertEquals(400, response.status)
+        assertTrue(response.errorMessage!!.contains("JWT of the WRPRC"), response.errorMessage)
+    }
+
+    @Test
+    fun `device flow request omits a WRPRC without a JWT`() = runTest {
+        val wrpac = EphemeralKeyWithSelfSignedCert()
+        Mockito.`when`(wrpCertificateStore.accessCertificates).thenReturn(
+            mapOf(0 to AccessCertificateData("Selected", wrpac, listOf(wrpac.getCertificate()!!)))
+        )
+        Mockito.`when`(wrpCertificateStore.registrationCertificates).thenReturn(
+            mapOf(0 to RegistrationCertificateData("Selected", null, byteArrayOf(1, 2, 3)))
+        )
+        val profile = createTransaction(
+            ConstantIndex.CredentialRepresentation.SD_JWT,
+            selectedWrpacId = 0,
+            selectedWrprcId = 0,
+            profileName = "HAIPd05",
+        ).profiles.single()
+
+        val requestObject = mockMvc.get("/transaction/get/${profile.id}") {
+            accept = MediaType.ALL
+        }.andReturn().awaitAsync().response.contentAsString
+        assertNull(JwsCompact(requestObject).getPayload<AuthenticationRequestParameters>().getOrThrow().verifierInfo)
     }
 
     @Test
@@ -534,14 +578,18 @@ class ProcessTest {
                     credentialType = if (representation == ConstantIndex.CredentialRepresentation.ISO_MDOC)
                         AtomicAttribute2023.isoDocType else AtomicAttribute2023.sdJwtType,
                     representation = representation.name,
-                    attributes = listOf(AtomicAttribute2023.CLAIM_GIVEN_NAME),
+                    attributes = listOf(
+                        if (representation == ConstantIndex.CredentialRepresentation.ISO_MDOC)
+                            DCQLClaimsPathPointer(AtomicAttribute2023.isoNamespace, AtomicAttribute2023.CLAIM_GIVEN_NAME)
+                        else DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)
+                    ),
                 )
-            ).map { it.toRequestOptionsCredential() }
+            ).map { it.toRequestedCredential() }
         )
         val result = mockMvc.post("/transaction/create") {
             content = Json.encodeToString(
                 TransactionRequest(
-                    dcqlQuery = requestBuilder.toDCQLRequest()!!.dcqlQuery,
+                    dcqlQuery = requestBuilder.toDCQLRequest().dcqlQuery,
                     dcApiOrigin = dcApiOrigin,
                     selectedWrpacId = selectedWrpacId,
                     selectedWrprcId = selectedWrprcId,

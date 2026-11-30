@@ -143,9 +143,17 @@ private val ValidatedCredential.credentialIdentifier: String?
             .singleOrNull()
     }
 
-/** Claims to display: the elements of all namespaces of an mdoc in one object, as type metadata lists them. */
+/**
+ * Claims to display: the elements of all namespaces of an mdoc in one object, as type metadata lists them, and the
+ * claims about the subject of a VC-JWT, whose JSON is the whole VC (OpenID4VP 1.0, B.1.2).
+ */
 private fun ValidatedCredential.claims(): JsonObject = CredentialToJsonConverter.toJsonElement(this).let { claims ->
-    if (this is ValidatedCredential.IsoMdoc) buildJsonObject {
-        claims.values.forEach { namespace -> namespace.jsonObject.forEach { put(it.key, it.value) } }
-    } else claims
+    when (this) {
+        is ValidatedCredential.IsoMdoc -> buildJsonObject {
+            claims.values.forEach { namespace -> namespace.jsonObject.forEach { put(it.key, it.value) } }
+        }
+
+        is ValidatedCredential.VcJwt -> claims[VcDataModelConstants.CREDENTIAL_SUBJECT] as? JsonObject ?: claims
+        is ValidatedCredential.SdJwtVc -> claims
+    }
 }
