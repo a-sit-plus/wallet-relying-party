@@ -215,7 +215,7 @@ class VerifierProfiles(
                 val createdRequest = deviceRequest ?: oid4vpVerifier.createDirectPostJwtRequest(
                     transactionId = transaction.id,
                     responseUrl = context.responseUrl,
-                    presentationRequest = transaction.dcqlRequest,
+                    presentationRequest = transaction.source.dcqlRequest,
                     registrationCertificate = buildRegistrationCertificate(transaction.request.selectedWrprcId),
                     urlPrefix = urlPrefix,
                     requestUrl = context.transactionGetUrl,
@@ -254,7 +254,7 @@ class VerifierProfiles(
 
         override suspend fun transactionGetDcApi(
             transactionId: String,
-            dcqlRequest: CredentialPresentationRequest.DCQLRequest,
+            presentationRequest: DcApiPresentationRequest,
             oid4vpMode: Oid4vpDcApiMode,
             isoMdoc: Boolean,
             encrypt: Boolean,
@@ -263,7 +263,7 @@ class VerifierProfiles(
             joseCompliantSerializer.encodeToString<CredentialRequestOptions>(
                 verifier.createAuthnRequest(
                     requestOptions = DcApiRequestOptions(
-                        presentationRequest = DcApiPresentationRequest.Raw(dcqlRequest),
+                        presentationRequest = presentationRequest,
                         state = transactionId,
                         expectedOrigins = listOf(element = context.dcApiOrigin),
                         // Encryption toggle governs the OpenID4VP part; ISO Annex C is HPKE-encrypted internally regardless.
@@ -428,7 +428,7 @@ suspend fun Transaction.transactionGet(
 ): PreparedHttpResponse = profile.transactionGet(
     transactionId = id,
     responseUrl = responseUrl,
-    dcqlRequest = dcqlRequest,
+    dcqlRequest = source.dcqlRequest,
     registrationCertificate = registrationCertificate,
 )
 
@@ -439,7 +439,7 @@ suspend fun Transaction.transactionGetDcApi(
     registrationCertificate: RelyingPartyRegistrationCertificate? = null,
 ): String = profile.transactionGetDcApi(
     transactionId = id,
-    dcqlRequest = dcqlRequest,
+    presentationRequest = source.dcApiPresentationRequest,
     oid4vpMode = oid4vpMode,
     isoMdoc = isoMdoc,
     encrypt = encrypt,
@@ -479,7 +479,7 @@ interface PreparedProfile {
     /** The DC API request: its responses are posted by the browser, so it has no response URL (OpenID4VP 1.0, A.2). */
     suspend fun transactionGetDcApi(
         transactionId: String,
-        dcqlRequest: CredentialPresentationRequest.DCQLRequest,
+        presentationRequest: DcApiPresentationRequest,
         oid4vpMode: Oid4vpDcApiMode,
         isoMdoc: Boolean,
         encrypt: Boolean,

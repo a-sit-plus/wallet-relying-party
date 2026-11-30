@@ -2,6 +2,7 @@ package at.asit.wallet.relyingparty
 
 import at.asitplus.dcapi.request.verifier.CredentialRequestOptions
 import at.asitplus.dcapi.request.verifier.DigitalCredentialGetRequest
+import at.asitplus.iso.ElementReference
 import at.asitplus.iso.IssuerSignedItem
 import at.asitplus.openid.AuthenticationRequestParameters
 import at.asitplus.openid.OidcUserInfoExtended
@@ -118,27 +119,34 @@ class ProcessTest {
     }
 
     @Test
-    fun `credential query builder returns DCQL only`() = runTest {
+    fun `credential query builder returns DCQL, and why ISO can not express an SD-JWT VC`() = runTest {
         val result = mockMvc.post(Paths.Utilities.BuildCredentialQueriesUrl) {
-            content = Json.encodeToString(
-                listOf(
-                    TransactionRequestCredential(
-                        credentialType = AtomicAttribute2023.sdJwtType,
-                        representation = ConstantIndex.CredentialRepresentation.SD_JWT.name,
-                        attributes = listOf(DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)),
-                    )
-                )
-            )
+            content = Json.encodeToString(presentation(ConstantIndex.CredentialRepresentation.SD_JWT))
             contentType = MediaType.APPLICATION_JSON
         }.andReturn().awaitAsync()
 
         assertEquals(200, result.response.status)
-        assertTrue(result.response.contentAsString.contains("\"dcqlQuery\""))
+        val queries = Json.decodeFromString<TransactionRequestQueries>(result.response.contentAsString)
+        assertNotNull(queries.dcqlQuery)
+        assertNull(queries.deviceRequest)
+        assertNotNull(queries.deviceRequestError)
         assertFalse(result.response.contentAsString.contains("presentationDefinition"))
     }
 
     @Test
-    fun `transaction creation requires DCQL`() = runTest {
+    fun `credential query builder returns the ISO DeviceRequest of mdocs`() = runTest {
+        val result = mockMvc.post(Paths.Utilities.BuildCredentialQueriesUrl) {
+            content = Json.encodeToString(presentation(ConstantIndex.CredentialRepresentation.ISO_MDOC))
+            contentType = MediaType.APPLICATION_JSON
+        }.andReturn().awaitAsync()
+
+        val queries = Json.decodeFromString<TransactionRequestQueries>(result.response.contentAsString)
+        assertNotNull(queries.dcqlQuery)
+        assertNotNull(queries.deviceRequest, queries.deviceRequestError)
+    }
+
+    @Test
+    fun `transaction creation requires a presentation or DCQL`() = runTest {
         val dcqlQuery = CredentialPresentationRequestBuilder(
             RequestedCredential.VcJwt(AtomicAttribute2023)
         ).toDCQLRequest().dcqlQuery
@@ -154,6 +162,14 @@ class ProcessTest {
             contentType = MediaType.APPLICATION_JSON
         }.andReturn().awaitAsync()
         assertEquals(200, dcqlOnly.response.status)
+
+        val presentationOnly = mockMvc.post(Paths.Transaction.CreateUrl) {
+            content = Json.encodeToString(
+                TransactionRequest(presentation = presentation(ConstantIndex.CredentialRepresentation.SD_JWT))
+            )
+            contentType = MediaType.APPLICATION_JSON
+        }.andReturn().awaitAsync()
+        assertEquals(200, presentationOnly.response.status)
     }
 
     @Test
@@ -206,21 +222,10 @@ class ProcessTest {
 
     @Test
     fun `AV transaction roundtrip uses transaction scoped redirect uri`() = runTest {
-        val requestBuilder = CredentialPresentationRequestBuilder(
-            listOf(
-                TransactionRequestCredential(
-                    credentialType = AtomicAttribute2023.sdJwtType,
-                    representation = ConstantIndex.CredentialRepresentation.SD_JWT.name,
-                    attributes = listOf(DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)),
-                )
-            ).map {
-                it.toRequestedCredential()
-            }
-        )
         val transactionResult = mockMvc.post("/transaction/create") {
             content = Json.encodeToString(
                 TransactionRequest(
-                    dcqlQuery = requestBuilder.toDCQLRequest().dcqlQuery,
+                    presentation = presentation(ConstantIndex.CredentialRepresentation.SD_JWT),
                 )
             )
             contentType = MediaType.APPLICATION_JSON
@@ -565,6 +570,29 @@ class ProcessTest {
         assertTrue(response.profiles.isEmpty())
     }
 
+    /** Requests the given name of an [AtomicAttribute2023] credential of [representation]. */
+    private fun presentation(representation: ConstantIndex.CredentialRepresentation) = PresentationRequestDto(
+        listOf(
+            when (representation) {
+                ConstantIndex.CredentialRepresentation.ISO_MDOC -> CredentialDto.Mdoc(
+                    id = "atomic",
+                    docType = AtomicAttribute2023.isoDocType,
+                    claims = MdocClaimsDto.All(
+                        listOf(ElementReference(AtomicAttribute2023.isoNamespace, AtomicAttribute2023.CLAIM_GIVEN_NAME))
+                    ),
+                )
+
+                ConstantIndex.CredentialRepresentation.SD_JWT -> CredentialDto.SdJwt(
+                    id = "atomic",
+                    vct = AtomicAttribute2023.sdJwtType,
+                    claims = JsonClaimsDto.All(listOf(DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME))),
+                )
+
+                ConstantIndex.CredentialRepresentation.PLAIN_JWT -> error("Not requested in these tests")
+            }
+        )
+    )
+
     private suspend fun createTransaction(
         representation: ConstantIndex.CredentialRepresentation,
         dcApiOrigin: String? = null,
@@ -572,24 +600,10 @@ class ProcessTest {
         selectedWrprcId: Int? = null,
         profileName: String? = null,
     ): TransactionResponse {
-        val requestBuilder = CredentialPresentationRequestBuilder(
-            listOf(
-                TransactionRequestCredential(
-                    credentialType = if (representation == ConstantIndex.CredentialRepresentation.ISO_MDOC)
-                        AtomicAttribute2023.isoDocType else AtomicAttribute2023.sdJwtType,
-                    representation = representation.name,
-                    attributes = listOf(
-                        if (representation == ConstantIndex.CredentialRepresentation.ISO_MDOC)
-                            DCQLClaimsPathPointer(AtomicAttribute2023.isoNamespace, AtomicAttribute2023.CLAIM_GIVEN_NAME)
-                        else DCQLClaimsPathPointer(AtomicAttribute2023.CLAIM_GIVEN_NAME)
-                    ),
-                )
-            ).map { it.toRequestedCredential() }
-        )
         val result = mockMvc.post("/transaction/create") {
             content = Json.encodeToString(
                 TransactionRequest(
-                    dcqlQuery = requestBuilder.toDCQLRequest().dcqlQuery,
+                    presentation = presentation(representation),
                     dcApiOrigin = dcApiOrigin,
                     selectedWrpacId = selectedWrpacId,
                     selectedWrprcId = selectedWrprcId,
