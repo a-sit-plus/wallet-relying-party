@@ -106,7 +106,7 @@ class ApiController(
         @RequestBody request: TransactionRequest,
     ): ResponseEntity<TransactionResponse> {
         Napier.i("${Paths.Transaction.CreateUrl} called with $request")
-        val dcApiOrigin = request.dcApiOrigin ?: configuration.publicContext.toString()
+        val dcApiOrigin = request.dcApiOrigin ?: configuration.publicContext.origin
         if (request.dcApiOrigin != null && !ANDROID_APP_ORIGIN.matches(dcApiOrigin)) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Android app origin")
         }

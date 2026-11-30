@@ -37,6 +37,14 @@ data class AppConfigurationProperties(
 fun URL.appendPath(path: String): String = UriComponentsBuilder.fromUri(toURI()).path(path).toUriString()
 
 /**
+ * The origin of this URL as a browser serializes it, `scheme://host[:port]`, without a path or a trailing slash, e.g.
+ * `https://192.168.1.23:8443` of `https://192.168.1.23:8443/` (RFC 6454, 6.2): the expected origin of DC API
+ * requests, which wallets compare with the calling origin exactly.
+ */
+val URL.origin: String
+    get() = "${protocol.lowercase()}://${host.lowercase()}" + if (port == -1 || port == defaultPort) "" else ":$port"
+
+/**
  * The [ValidationPolicy] for presentations of wallets: strict by default, i.e. issuers and signers of status lists
  * have to be trusted, a status is checked if the credential has one, and credentials have to be valid at the time of
  * the presentation. Relax it for test setups; parsing, signatures and holder binding are never relaxed.
