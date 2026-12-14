@@ -345,9 +345,14 @@ class VerifierProfiles(
         selectedWrprcId: Int?,
     ): RelyingPartyRegistrationCertificate? {
         val wrprc = selectedWrprc(selectedWrprcId) ?: return null
-        if (wrprc.jwt == null && wrprc.cwt == null)
-            throw ClientFacingException("Selected WRPRC '$selectedWrprcId' has neither a JWT nor a CWT")
-        return RelyingPartyRegistrationCertificate(jwt = wrprc.jwt, cwt = wrprc.cwt)
+        val jwt = wrprc.jwt
+        val cwt = wrprc.cwt
+        return when {
+            jwt != null && cwt != null -> RelyingPartyRegistrationCertificate(jwt = jwt, cwt = cwt)
+            jwt != null -> RelyingPartyRegistrationCertificate(jwt = jwt)
+            cwt != null -> RelyingPartyRegistrationCertificate(cwt = cwt)
+            else -> throw ClientFacingException("Selected WRPRC '$selectedWrprcId' has neither a JWT nor a CWT")
+        }
     }
 
     private fun selectedWrprc(selectedWrprcId: Int?): RegistrationCertificateData? {

@@ -20,6 +20,7 @@ import at.asitplus.wallet.lib.agent.CredentialToBeIssued
 import at.asitplus.wallet.lib.agent.EphemeralKeyWithSelfSignedCert
 import at.asitplus.wallet.lib.agent.EphemeralKeyWithoutCert
 import at.asitplus.wallet.lib.agent.HolderAgent
+import at.asitplus.wallet.lib.agent.HolderKeyResolver
 import at.asitplus.wallet.lib.agent.Issuer
 import at.asitplus.wallet.lib.agent.StatusListAgent
 import at.asitplus.wallet.lib.agent.toStoreCredentialInput
@@ -44,6 +45,9 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import at.asitplus.wallet.lib.validation.ValidationDecision
+import at.asitplus.wallet.lib.validation.StatusPolicy
+import at.asitplus.wallet.lib.validation.TrustPolicy
+import at.asitplus.wallet.lib.validation.ValidationPolicy
 import com.benasher44.uuid.uuid4
 import io.github.aakira.napier.Napier
 import io.ktor.http.Url
@@ -674,13 +678,24 @@ class ProcessTest {
         )
 
         val holderKey = EphemeralKeyWithoutCert()
-        val holder = HolderAgent(keyMaterial = holderKey)
+        val holder = HolderAgent(holderKeyResolver = HolderKeyResolver.single(holderKey))
         val (issuer, statusListAgent) = TestTrust.issuer(issuerKey)
         val issued = issuer.issueCredential(
             credentialToBeIssued(representation, givenName, holderKey.publicKey, expiration)
         ).getOrThrow()
         if (revoke) statusListAgent.revoke(issued)
-        holder.storeCredential(issued.toStoreCredentialInput()).getOrThrow()
+        // The wallet stores what the verifier is to reject, e.g. an expired, revoked or untrusted credential
+        val stored = holder.storeCredentialBoundTo(
+            credential = issued.toStoreCredentialInput(),
+            policy = ValidationPolicy(
+                trust = TrustPolicy.IntegrityOnly,
+                status = StatusPolicy.Skip,
+                timeLeeway = 5.minutes,
+                requireTimeliness = false,
+            ),
+            expectedHolderKeys = setOf(holderKey.publicKey),
+        ).getOrThrow()
+        checkNotNull(stored.storedEntry) { "The wallet did not store the credential: ${stored.validation}" }
         val wallet = OpenId4VpProtocolClient(OpenId4VpHolder(holder = holder))
         val selectedProfile = profileName?.let { expectedProfileName ->
             transactionResponse.profiles.first { it.name == expectedProfileName }

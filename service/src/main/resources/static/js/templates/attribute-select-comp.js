@@ -91,20 +91,26 @@ export default {
             return new Map(this.rows.map(row => [pathKey(row.item.path), {label: row.item.label, title: this.fullPath(row.item)}]))
         },
         // For an mdoc, how ISO 18013-7 Annex C requests the alternative claims, as VC-K converts them (ItemsRequest
-        // .ofCombinations): claims all options share are requested directly, and each other claim of the first option
+        // .ofCombinations): claims all options share are requested directly, and the other claim of the first option
         // with the other options as its alternatives. If an option has no other claims, e.g. it is empty, or every
-        // other option contains it, ISO can not express it, and only the shared claims are requested.
+        // other option contains it, ISO can not express it, and only the shared claims are requested. If the first
+        // option has several other claims, ISO would replace each on its own, so a response could mix the options:
+        // then the request can not be sent over ISO at all.
         isoAlternatives() {
             if (!this.isMdoc || this.extraClaims?.type !== 'alternatives') return null
             const options = this.extraClaims.options
             const shared = options.reduce((first, second) => first.filter(key => second.includes(key)))
             const rests = options.map(option => option.filter(key => !shared.includes(key)))
+            // the same options once each, as VC-K requests them
+            const distinctRests = rests.filter((rest, index) =>
+                rests.findIndex(other => JSON.stringify([...other].sort()) === JSON.stringify([...rest].sort())) === index)
             // options without differences, e.g. a single one, are requested exactly, without alternatives
-            if (rests.every(rest => rest.length === 0)) return null
+            if (distinctRests.length === 1) return null
             const unexpressible = rests
                 .map((rest, index) => rest.length === 0 ? index + 1 : null)
                 .filter(Boolean)
-            return {shared, unexpressible}
+            const firstHasSeveral = unexpressible.length === 0 && distinctRests[0].length > 1
+            return {shared, unexpressible, firstHasSeveral}
         },
         // The claims that are not checked, which may be optional or alternatives, as the checked ones are required
         uncheckedRows() {
@@ -238,10 +244,15 @@ export default {
             over ISO, only the checked claims<span v-if="isoAlternatives.shared.length"> and those all options share</span>
             are requested, without any alternatives.
         </div>
+        <div v-else-if="isoAlternatives && isoAlternatives.firstHasSeveral" class="alert alert-warning small py-1 px-2 mt-2 mb-0" role="note">
+            ISO 18013-7 Annex C can not request these alternatives, as option 1 has several claims besides those all
+            options share: ISO replaces each of them with an alternative on its own, so a response could mix the
+            options. Over ISO, this request is not offered; put an option with a single further claim first instead.
+        </div>
         <div v-else-if="isoAlternatives" class="alert alert-info small py-1 px-2 mt-2 mb-0" role="note">
-            Over ISO 18013-7 Annex C, each claim of option 1 is requested with the other options as its alternatives:
-            the wallet may replace each claim by a whole other option, and wallets before ISO/IEC 18013-5:2026 present
-            option 1 only.
+            Over ISO 18013-7 Annex C, the claim of option 1 is requested with the other options as its alternatives:
+            the wallet may replace it by a whole other option, and wallets before ISO/IEC 18013-5:2026 present option 1
+            only.
         </div>
     </div>
 </template>
