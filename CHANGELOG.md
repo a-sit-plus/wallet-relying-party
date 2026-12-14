@@ -23,6 +23,7 @@ Version 10.0.0 (unreleased):
  - Mark each claim of the login config as selectively disclosable (`sd`) or not, as its type metadata says (`never`), instead of only the whole credential type; the UI shows a claim that is not as always presented, does not request it on its own, and offers it neither as optional nor as alternative claim
  - Report the credential sets of the request with the option the accepted presentations satisfy, in `credentialSets` of `GET /api/single/{id}` and on the result page, and name the credential query an ISO 18013-7 Annex C document answers, if only one requests its docType
  - UI: Tell that ISO 18013-7 Annex C can not request alternative claims of an mdoc whose first option has several claims besides those all options share, which VC-K rejects, as ISO replaces each of them on its own
+ - UI: Summarize the custom request in plain language, in the first tab of its preview: its credential sets and options, and per credential its requested, optional, alternative and always presented claims, and further options
  - Fix: Expect the origin of `app.public-context` in DC API requests, e.g. `https://rp.example.com` of `https://rp.example.com/`, instead of the URL as configured, which wallets reject in signed OpenID4VP requests as not matching the calling origin, if it has a path or a trailing slash
 
 Version 9.0.0:

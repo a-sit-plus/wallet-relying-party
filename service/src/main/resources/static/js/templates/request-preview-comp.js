@@ -1,6 +1,8 @@
 import {decodeCbor} from '../cbor.js'
+import {summarizeRequest} from '../request-summary.js'
 
-// The requests the service builds from the form, with why a protocol can not express it: the DCQL query for
+// The request of the form in plain language, and the requests the service builds from it, with why a protocol can
+// not express it: the DCQL query for
 // OpenID4VP, which may be edited to request it as is, and the ISO DeviceRequest for ISO 18013-7 Annex C, which gets
 // its reader authentication and WRPRC only when the request is created.
 export default {
@@ -9,9 +11,12 @@ export default {
     },
     emits: ['updateDcqlQuery', 'resetDcqlQuery'],
     data() {
-        return {tab: 'dcql'}
+        return {tab: 'summary'}
     },
     computed: {
+        summary() {
+            return summarizeRequest(this.request)
+        },
         dcqlAvailable() {
             return this.request.rawDcql || this.request.dcqlQuery != null
         },
@@ -34,6 +39,9 @@ export default {
     template: `
 <ul class="nav nav-tabs mb-2">
     <li class="nav-item">
+        <a :class="'nav-link' + (tab === 'summary' ? ' active' : '')" href="#" @click.prevent="tab = 'summary'">Summary</a>
+    </li>
+    <li class="nav-item">
         <a :class="'nav-link' + (tab === 'dcql' ? ' active' : '')" href="#" @click.prevent="tab = 'dcql'">
             DCQL <span class="text-muted small">OpenID4VP</span>
             <i :class="dcqlAvailable ? 'bi-check-circle text-success' : 'bi-x-circle text-danger'" class="ms-1"></i>
@@ -48,7 +56,30 @@ export default {
     </li>
 </ul>
 
-<template v-if="tab === 'dcql'">
+<template v-if="tab === 'summary'">
+    <p v-if="!summary" class="small text-muted mb-0">The edited DCQL query is requested as is, instead of the form.</p>
+    <p v-else-if="summary.every(set => set.options.length === 0)" class="small text-muted mb-0">
+        No credential is requested yet: choose a credential type and a presentation type.
+    </p>
+    <template v-else>
+    <div v-for="(set, setIndex) in summary" :key="setIndex" class="mb-3">
+        <div class="fw-semibold small">
+            {{ set.title }}<span v-if="set.options.length > 1">: one of these options</span>
+        </div>
+        <div v-for="(option, optionIndex) in set.options" :key="optionIndex"
+             :class="set.options.length > 1 ? 'border-start ps-2 ms-1 mt-1' : 'mt-1'">
+            <div v-if="set.options.length > 1" class="small text-muted">Option {{ optionIndex + 1 }}</div>
+            <div v-for="credential in option" :key="credential.id" class="small mb-1">
+                <span class="fw-semibold">{{ credential.name }}</span>
+                <span class="text-primary font-monospace ms-1">{{ credential.id }}</span>:
+                {{ credential.sentences.join(' ') }}
+            </div>
+        </div>
+    </div>
+    </template>
+</template>
+
+<template v-else-if="tab === 'dcql'">
     <div v-if="request.rawDcql" class="alert alert-info small py-1 px-2 mb-2 d-flex justify-content-between align-items-center" role="note">
         <span>The edited DCQL query is requested as is, instead of the form.</span>
         <button type="button" class="btn btn-sm btn-light" @click="$emit('resetDcqlQuery')">Use the form again</button>
