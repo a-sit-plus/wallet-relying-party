@@ -16,9 +16,12 @@ import java.util.concurrent.ConcurrentHashMap
 
 @Configuration
 class WebSecurityConfiguration(
-    @Value("\${spring.boot.admin.client.enabled:false}") private val adminClientEnabled: Boolean,
-    @Value("\${spring.boot.admin.client.instance.metadata.user.name:#{null}}") private val adminUsername: String?,
-    @Value("\${spring.boot.admin.client.instance.metadata.user.password:#{null}}") private val adminPassword: String?,
+    @param:Value("\${spring.boot.admin.client.enabled:false}")
+    private val adminClientEnabled: Boolean,
+    @param:Value("\${spring.boot.admin.client.instance.metadata.user.name:#{null}}")
+    private val adminUsername: String?,
+    @param:Value("\${spring.boot.admin.client.instance.metadata.user.password:#{null}}")
+    private val adminPassword: String?,
 ) {
     // Non-null only when the admin client is enabled and both credentials are provided.
     private val actuatorCredentials: Pair<String, String>?

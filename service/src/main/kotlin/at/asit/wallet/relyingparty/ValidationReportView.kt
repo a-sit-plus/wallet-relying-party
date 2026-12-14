@@ -147,7 +147,6 @@ private fun TrustValidation.description(): String? = when {
 private fun RevocationListInfo.description() = when (this) {
     is StatusListInfo -> "${uri.string}, index $index"
     is IdentifierListInfo -> uri.string
-    else -> uri.string
 }
 
 private fun DisclosedItemReference.description() = when (this) {

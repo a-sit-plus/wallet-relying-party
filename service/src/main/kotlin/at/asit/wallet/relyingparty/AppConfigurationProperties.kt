@@ -15,7 +15,7 @@ import kotlin.time.toKotlinDuration
 @ConfigurationProperties(prefix = "app")
 data class AppConfigurationProperties(
     /** Public URL of this instance, used for several URLs in messages sent to the Wallet. */
-    val publicContext: URL = URL("http://localhost:8080/"),
+    val publicContext: URL = URI("http://localhost:8080/").toURL(),
     /** Key used for signing authn requests */
     val verifierKey: KeyConfiguration = KeyConfiguration(),
     /** How long pending wallet presentation transactions remain valid. */
