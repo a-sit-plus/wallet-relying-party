@@ -50,10 +50,11 @@ export default {
         'updateExtraClaims',
     ],
     computed: {
-        // ISO mdoc elements are always individually disclosable; SD-JWT claims only when the scheme marks them
-        // as selectively disclosable (sd). Everything else is presented all-or-nothing (the v-else branch).
+        // ISO mdoc elements are always individually disclosable; SD-JWT claims only when their type metadata do not
+        // mark them as never selectively disclosable (sd). Without any such claim, the credential is presented
+        // all-or-nothing (the v-else branch).
         selectable() {
-            return this.isMdoc || this.credential.sd === true
+            return this.isMdoc || (this.credential.attributes || []).some(attr => attr.sd !== false)
         },
         isMdoc() {
             return this.credential.representation?.value === 'ISO_MDOC'
@@ -108,7 +109,7 @@ export default {
         // The claims that are not checked, which may be optional or alternatives, as the checked ones are required
         uncheckedRows() {
             return this.rows
-                .filter(row => !row.item.isSelected)
+                .filter(row => !row.item.isSelected && row.item.sd !== false)
                 .map(row => ({key: pathKey(row.item.path), label: row.item.label, depth: row.depth, shownPath: this.shownPath(row.item)}))
         },
     },
@@ -163,10 +164,14 @@ export default {
         <input class="attributes form-check-input"
                type="checkbox"
                :name="credential.uid + '-attributes'"
-               :checked="row.item.isSelected"
+               :checked="row.item.isSelected || row.item.sd === false"
+               :disabled="row.item.sd === false"
                @click="$emit('updateAttribute', row.item)">
         <label class="form-check-label">
             {{ row.item.label }} <span class="text-primary font-monospace">{{ shownPath(row.item) }}</span>
+            <span v-if="row.item.sd === false" class="text-body-secondary small"
+                  title="Not selectively disclosable, so presented with every presentation of the credential">
+                (always presented)</span>
         </label>
     </div>
 

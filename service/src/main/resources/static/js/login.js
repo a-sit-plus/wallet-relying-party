@@ -25,7 +25,8 @@ function claimsOf(credential) {
     const paths = keys => keys
         .map(key => credential.attributes.find(attr => pathKey(attr.path) === key)?.path)
         .filter(Boolean)
-    const required = credential.attributes.filter(attr => attr.isSelected).map(attr => attr.path)
+    // claims that are not selectively disclosable are presented anyway, so they are not requested on their own
+    const required = credential.attributes.filter(attr => attr.isSelected && attr.sd !== false).map(attr => attr.path)
     const extraClaims = credential.extraClaims
     if (extraClaims?.type === 'alternatives') {
         return {type: 'alternatives', common: required, options: extraClaims.options.map(paths)}

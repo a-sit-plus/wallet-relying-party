@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -150,7 +151,11 @@ class CredentialMetadataRegistryTest {
         val streetAddress = attributes.getValue("urn:eudi:pid:1").byPath("address", "street_address")
         streetAddress.getValue("parent").jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("address")
         assertTrue(streetAddress["value"] == null) { "a claim is not named by a dotted value: $streetAddress" }
-        attributes.getValue("eu.europa.ec.eudi.pid.1").byPath("eu.europa.ec.eudi.pid.1", "family_name")
-            .getValue("parent") shouldBe JsonNull
+        // the PID marks its claims as selectively disclosable ("allowed"), and mdoc data elements always are
+        streetAddress.getValue("sd").jsonPrimitive.boolean shouldBe true
+        val familyName = attributes.getValue("eu.europa.ec.eudi.pid.1")
+            .byPath("eu.europa.ec.eudi.pid.1", "family_name")
+        familyName.getValue("parent") shouldBe JsonNull
+        familyName.getValue("sd").jsonPrimitive.boolean shouldBe true
     }
 }

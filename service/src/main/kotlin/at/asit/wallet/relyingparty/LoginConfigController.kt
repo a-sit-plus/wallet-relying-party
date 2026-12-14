@@ -2,6 +2,7 @@ package at.asit.wallet.relyingparty
 
 import at.asitplus.openid.dcql.DCQLClaimsPathPointer
 import at.asitplus.openid.dcql.DCQLClaimsPathPointerSegment.NameSegment
+import at.asitplus.wallet.lib.data.ConstantIndex.CredentialRepresentation.ISO_MDOC
 import at.asitplus.wallet.lib.ktor.openid.RemoteCredentialMetadataRegistry
 import at.asitplus.wallet.sdjwt.SdJwtTypeMetadata
 import at.asitplus.wallet.sdjwt.SdJwtTypeMetadataClaimInformation
@@ -44,11 +45,11 @@ class LoginConfigController(
     }
 
     private fun CredentialCatalog.Entry.toUiSchemeType(metadata: SdJwtTypeMetadata): UiSchemeType {
-        val attributes = metadata.claims?.map { it.toUiAttribute() } ?: emptyList()
+        val attributes = metadata.claims?.map { it.toUiAttribute(isIso = representation == ISO_MDOC) } ?: emptyList()
         return UiSchemeType(
             label = metadata.display?.firstEnglishOrFirst { it.locale.string }?.name ?: metadata.name ?: vct,
             value = identifier,
-            sd = metadata.claims?.none { it.selectiveDisclosureConstraints == NEVER } ?: true,
+            sd = attributes.isEmpty() || attributes.any { it.sd },
             validRepresentations = listOf(representation.name),
             attributes = attributes.map { attribute ->
                 attribute.copy(parent = attributes.map { it.path }.parentOf(attribute.path))
@@ -58,15 +59,18 @@ class LoginConfigController(
 
     /**
      * The claim as the claims path pointer DCQL requests it with (OpenID4VP 1.0, 7.1), which for an ISO mdoc is
-     * `[namespace, dataElementIdentifier]` (ibid., B.2.4), as its type metadata lists it.
+     * `[namespace, dataElementIdentifier]` (ibid., B.2.4), as its type metadata lists it. It is selectively
+     * disclosable unless its type metadata say `never`, and always for an ISO mdoc, whose data elements are released
+     * one by one (ISO/IEC 18013-5:2021, 8.3.2.1.2).
      */
-    private fun SdJwtTypeMetadataClaimInformation.toUiAttribute(): UiAttribute {
+    private fun SdJwtTypeMetadataClaimInformation.toUiAttribute(isIso: Boolean): UiAttribute {
         val path = path.toList().toDCQLClaimsPathPointer()
         return UiAttribute(
             label = display?.firstEnglishOrFirst { it.locale.string }?.label
                 ?: (path.last() as? NameSegment)?.name ?: path.toString(),
             path = path,
             isSelected = isMandatory == true,
+            sd = isIso || selectiveDisclosureConstraints != NEVER,
         )
     }
 }
@@ -92,6 +96,7 @@ private data class LoginConfig(
     ),
 )
 
+/** A credential type, which is selectively disclosable ([sd]) if any of its [attributes] is. */
 @Serializable
 private data class UiSchemeType(
     val label: String,
@@ -103,7 +108,8 @@ private data class UiSchemeType(
 
 /**
  * A claim of a credential type: [path] is its claims path pointer, [parent] the path of the listed claim it is nested
- * in, and [isSelected] whether it is requested by default, i.e. mandatory.
+ * in, [isSelected] whether it is requested by default, i.e. mandatory, and [sd] whether it is selectively disclosable,
+ * i.e. may be requested on its own; a claim that is not is presented with every presentation of the credential.
  */
 @Serializable
 private data class UiAttribute(
@@ -111,6 +117,7 @@ private data class UiAttribute(
     val path: DCQLClaimsPathPointer,
     val parent: DCQLClaimsPathPointer? = null,
     val isSelected: Boolean = false,
+    val sd: Boolean = true,
 )
 
 @Serializable
