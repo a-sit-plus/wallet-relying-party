@@ -1,12 +1,12 @@
 [versions]
 qrcode = "4.5.0"
-vck = "10.0.0-SNAPSHOT"
+vck = "10.0.0-RC1"
 
-spring-boot = "4.1.1"
+spring-boot = "4.1.3"
 spring-cloud = "2025.1.2"
-spring-admin-starter-client = "4.1.1"
+spring-admin-starter-client = "4.1.6"
 
-kotlin = "2.3.20"
+kotlin = "2.4.21"
 
 [libraries]
 spring-boot-admin-starter-client = { module = "de.codecentric:spring-boot-admin-starter-client", version.ref = "spring-admin-starter-client" }
