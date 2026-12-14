@@ -34,7 +34,8 @@ jobs:
           ./gradlew --continue clean assemble test build
       - name: Test Report
         uses: dorny/test-reporter@v1
-        if: success() || failure()
+        # The token of pull requests from forks is read-only and cannot create check runs
+        if: (success() || failure()) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           name: Tests
           path: 'service/build/test-results/test/**/TEST-*.xml'
